@@ -1767,6 +1767,41 @@ void ScreenRecoveryUI::KeyLongPress(int) {
   Redraw();
 }
 
+void ScreenRecoveryUI::TakeScreenshot() {
+  if (!is_graphics_available) return;
+  char path[64];
+  const time_t now = time(nullptr);
+  struct tm local {};
+  strftime(path, sizeof(path), "/tmp/Screenshot_%Y-%m-%d-%H-%M-%S.png", localtime_r(&now, &local));
+
+  bool saved = false;
+  {
+    std::lock_guard<std::mutex> lg(updateMutex);
+    // Flip() hands back the stale buffer on double-buffered backends, so render the visible
+    // frame again before saving it.
+    draw_screen_locked();
+    saved = gr_save_screenshot(path) == 0;
+    if (saved) {
+      // Recovery runs as root, but adb in user builds may run as shell. Keep the
+      // screenshot readable so it can be pulled without root access.
+      if (chmod(path, 0644) != 0) {
+        PLOG(WARNING) << "Failed to make screenshot readable by adb: " << path;
+      }
+      // Blink to notify that the screenshot was taken.
+      gr_color(255, 255, 255, 255);
+      gr_fill(0, 0, gr_fb_width(), gr_fb_height());
+      gr_flip();
+    }
+    update_screen_locked();
+  }
+  // Print() takes updateMutex itself.
+  if (saved) {
+    Print("Screenshot was saved to %s\n", path);
+  } else {
+    Print("Failed to take a screenshot!\n");
+  }
+}
+
 void ScreenRecoveryUI::SetLocale(const std::string& new_locale) {
   locale_ = new_locale;
   rtl_locale_ = false;
