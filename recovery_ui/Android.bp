@@ -21,8 +21,30 @@ package {
     default_applicable_licenses: ["bootable_recovery_license"],
 }
 
+license {
+    name: "recovery_ui_font_license",
+    visibility: [":__subpackages__"],
+    license_kinds: ["SPDX-license-identifier-OFL"],
+    license_text: [
+        "fonts/GoogleSansFlex-OFL.txt",
+        "fonts/Outfit-OFL.txt",
+    ],
+}
+
+license {
+    name: "recovery_ui_symbols_license",
+    visibility: [":__subpackages__"],
+    license_kinds: ["SPDX-license-identifier-Apache-2.0"],
+    license_text: ["fonts/MaterialSymbols-LICENSE.txt"],
+}
+
 cc_library {
     name: "librecovery_ui",
+    licenses: [
+        "bootable_recovery_license",
+        "recovery_ui_font_license",
+        "recovery_ui_symbols_license",
+    ],
     recovery_available: true,
 
     defaults: [
@@ -33,6 +55,7 @@ cc_library {
         "device.cpp",
         "ethernet_device.cpp",
         "ethernet_ui.cpp",
+        "font.cpp",
         "screen_ui.cpp",
         "stub_ui.cpp",
         "ui.cpp",

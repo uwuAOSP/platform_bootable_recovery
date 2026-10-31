@@ -666,6 +666,12 @@ change_menu:
         break;
       }
 
+      case Device::RUN_FONT_TEST: {
+        ScreenRecoveryUI* screen_ui = static_cast<ScreenRecoveryUI*>(ui);
+        screen_ui->CheckFontsAndIcons();
+        break;
+      }
+
       case Device::MOUNT_SYSTEM: {
         static bool mounted = false;
         if (!mounted) {

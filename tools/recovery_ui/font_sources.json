@@ -1,0 +1,54 @@
+{
+  "spdx": "Apache-2.0",
+  "fonts": [
+    {
+      "family": "Google Sans Flex",
+      "file": "GoogleSansFlex.ttf",
+      "license": "SIL-OFL-1.1",
+      "source": "https://raw.githubusercontent.com/google/fonts/6e8069ff8ba3dab2a397fb30e7fbd243aba9b57a/ofl/googlesansflex/GoogleSansFlex%5BGRAD%2CROND%2Copsz%2Cslnt%2Cwdth%2Cwght%5D.ttf",
+      "sha256": "c31a482fbecbf2e07e6890134d20078723aadf732c9b9c6c9a44f86f8265b6fe"
+    },
+    {
+      "family": "Outfit",
+      "file": "Outfit.ttf",
+      "license": "SIL-OFL-1.1",
+      "source": "https://raw.githubusercontent.com/google/fonts/6e8069ff8ba3dab2a397fb30e7fbd243aba9b57a/ofl/outfit/Outfit%5Bwght%5D.ttf",
+      "sha256": "fc7287273e66929776e2ba54f144fe699080bec29f61bf649d70d871468aeade"
+    }
+  ],
+  "icons": {
+    "family": "Material Symbols Rounded",
+    "license": "Apache-2.0",
+    "source": "https://raw.githubusercontent.com/google/material-design-icons/737e3324305806514d7909874fa1818ae1808232/variablefont/MaterialSymbolsRounded%5BFILL%2CGRAD%2Copsz%2Cwght%5D.ttf",
+    "source_sha256": "95b24392bb49efd1bc3e92cff4e2452ad094461bab7c97e7d8723fab97e330ca",
+    "subset_sha256": "a7bef8ca51a2f44bf088a91065077d6469558eee73d671aea26cbf2ebe8ab608",
+    "glyphs": {
+      "Back": 58820,
+      "Chevron": 58828,
+      "Android": 59481,
+      "Chip": 58125,
+      "Refresh": 61523,
+      "Settings": 59576,
+      "Terminal": 60302,
+      "Storage": 57819,
+      "Warning": 61571,
+      "Install": 62157,
+      "Trash": 59694,
+      "Power": 63687,
+      "BatteryEmpty": 62221,
+      "Battery1": 62220,
+      "Battery2": 62219,
+      "Battery3": 62218,
+      "Battery4": 62217,
+      "Battery5": 62216,
+      "Battery6": 62215,
+      "BatteryFull": 62212,
+      "BatteryCharging20": 1048382,
+      "BatteryCharging30": 1048381,
+      "BatteryCharging50": 1048380,
+      "BatteryCharging60": 1048379,
+      "BatteryCharging80": 1048378,
+      "BatteryChargingFull": 1048377
+    }
+  }
+}

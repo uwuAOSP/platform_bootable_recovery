@@ -332,6 +332,7 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   // Checks the background text image, for debugging purpose. It iterates the locales embedded in
   // the on-device resource files and shows the localized text, for manual inspection.
   void CheckBackgroundTextImages();
+  void CheckFontsAndIcons();
 
   // Displays the localized wipe data menu.
   size_t ShowPromptWipeDataMenu(const std::vector<std::string>& backup_headers,

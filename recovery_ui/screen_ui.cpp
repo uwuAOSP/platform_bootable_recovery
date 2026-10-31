@@ -30,6 +30,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <memory>
 #include <string>
@@ -51,6 +52,7 @@
 #include "minui/minui.h"
 #include "otautil/paths.h"
 #include "recovery_ui/device.h"
+#include "recovery_ui/font.h"
 #include "recovery_ui/ui.h"
 
 enum DirectRenderManager {
@@ -722,6 +724,119 @@ void ScreenRecoveryUI::CheckBackgroundTextImages() {
   }
 
   SetLocale(saved_locale);
+}
+
+void ScreenRecoveryUI::CheckFontsAndIcons() {
+  using recovery_ui::text::Bitmap;
+  using recovery_ui::text::Icon;
+  using recovery_ui::text::IconVariant;
+  using recovery_ui::text::Typeface;
+  using recovery_ui::text::Weight;
+
+  constexpr std::array<Icon, 26> icons = {
+      Icon::kBack,          Icon::kChevron,       Icon::kAndroid,
+      Icon::kChip,          Icon::kRefresh,       Icon::kSettings,
+      Icon::kTerminal,      Icon::kStorage,       Icon::kWarning,
+      Icon::kInstall,       Icon::kTrash,         Icon::kPower,
+      Icon::kBatteryEmpty,  Icon::kBattery1,      Icon::kBattery2,
+      Icon::kBattery3,      Icon::kBattery4,     Icon::kBattery5,
+      Icon::kBattery6,      Icon::kBatteryFull,  Icon::kBatteryCharging20,
+      Icon::kBatteryCharging30, Icon::kBatteryCharging50,
+      Icon::kBatteryCharging60, Icon::kBatteryCharging80,
+      Icon::kBatteryChargingFull,
+  };
+  constexpr std::array<const char*, 26> labels = {
+      "Back", "Chevron", "Android", "Chip", "Refresh", "Settings", "Terminal",
+      "Storage", "Warning", "Install", "Trash", "Power", "BatteryEmpty", "Battery1",
+      "Battery2", "Battery3", "Battery4", "Battery5", "Battery6", "BatteryFull",
+      "Charging20", "Charging30", "Charging50", "Charging60", "Charging80", "ChargingFull",
+  };
+
+  auto draw_bitmap = [](const Bitmap& bitmap, int x, int y) {
+    auto surface = GRSurface::Create(bitmap.width, bitmap.height, bitmap.width, 1);
+    if (!surface) return;
+    std::copy(bitmap.alpha.begin(), bitmap.alpha.end(), surface->data());
+    gr_texticon(x, y, surface.get());
+  };
+
+  FlushKeys();
+  int page = 0;
+  while (true) {
+    {
+      std::lock_guard<std::mutex> lock(updateMutex);
+      gr_color(12, 14, 20, 255);
+      gr_clear();
+      const int x = margin_width_;
+      int y = margin_height_;
+      SetColor(UIElement::INFO);
+      y += DrawTextLine(x, y, "Typography and icon preview", true);
+      y += DrawTextLine(x, y, "Volume up/down: page   Power: exit", false);
+
+      if (page == 0) {
+        y += DrawTextLine(x, y, "Outfit / Google Sans Flex — Regular and Bold", true);
+        constexpr const char* sample = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        constexpr const char* sample2 = "abcdefghijklmnopqrstuvwxyz 0123456789";
+        constexpr const char* sample3 = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+        const int size = std::clamp(ScreenWidth() / 24, 22, 44);
+        const std::array<std::pair<Typeface, Weight>, 4> variants = {{
+            {Typeface::kOutfit, Weight::kRegular}, {Typeface::kOutfit, Weight::kBold},
+            {Typeface::kGoogleSansFlex, Weight::kRegular},
+            {Typeface::kGoogleSansFlex, Weight::kBold},
+        }};
+        const std::array<const char*, 4> names = {
+            "Outfit Regular", "Outfit Bold", "Google Sans Flex Regular", "Google Sans Flex Bold"};
+        for (size_t i = 0; i < variants.size(); ++i) {
+          y += 8;
+          SetColor(UIElement::LOG);
+          y += DrawTextLine(x, y, names[i], false);
+          gr_color(245, 247, 255, 255);
+          const auto [typeface, weight] = variants[i];
+          draw_bitmap(recovery_ui::text::Rasterize(sample, size, typeface, weight), x, y);
+          y += recovery_ui::text::LineHeight(size, typeface, weight);
+          draw_bitmap(recovery_ui::text::Rasterize(sample2, size, typeface, weight), x, y);
+          y += recovery_ui::text::LineHeight(size, typeface, weight);
+          draw_bitmap(recovery_ui::text::Rasterize(sample3, size, typeface, weight), x, y);
+          y += recovery_ui::text::LineHeight(size, typeface, weight);
+        }
+      } else {
+        const IconVariant variant = page == 1 ? IconVariant::kOutlined : IconVariant::kFilled;
+        y += DrawTextLine(x, y, page == 1 ? "Material Symbols Rounded — Outlined"
+                                         : "Material Symbols Rounded — Filled", true);
+        const int columns = std::clamp(ScreenWidth() / 110, 2, 8);
+        const int cell_width = (ScreenWidth() - 2 * margin_width_) / columns;
+        const int icon_size = std::clamp(cell_width / 2, 30, 64);
+        const int row_height = std::max(icon_size + gr_sys_font()->char_height + 12, 72);
+        gr_color(245, 247, 255, 255);
+        for (size_t i = 0; i < icons.size(); ++i) {
+          const int column = i % columns;
+          const int row = i / columns;
+          const int cell_x = x + column * cell_width;
+          const int cell_y = y + row * row_height;
+          draw_bitmap(recovery_ui::text::RasterizeIcon(icons[i], icon_size, variant),
+                      cell_x + (cell_width - icon_size) / 2, cell_y);
+          SetColor(UIElement::LOG);
+          DrawTextLine(cell_x, cell_y + icon_size + 4, labels[i], false);
+        }
+      }
+      gr_flip();
+    }
+
+    const InputEvent evt = WaitInputEvent();
+    if (evt.type() == EventType::EXTRA && evt.key() == static_cast<int>(KeyError::INTERRUPTED)) {
+      break;
+    }
+    if (evt.type() == EventType::KEY) {
+      const int key = evt.key();
+      if (key == KEY_POWER || key == KEY_ENTER) {
+        break;
+      }
+      if (key == KEY_UP || key == KEY_VOLUMEUP) {
+        page = (page + 2) % 3;
+      } else if (key == KEY_DOWN || key == KEY_VOLUMEDOWN) {
+        page = (page + 1) % 3;
+      }
+    }
+  }
 }
 
 int ScreenRecoveryUI::ScreenWidth() const {
