@@ -56,6 +56,7 @@
 #include "recovery_ui/font.h"
 #include "recovery_ui/ui.h"
 #include "recovery_ui/ui/fastbootd_page.h"
+#include "recovery_ui/ui/haptics.h"
 #include "recovery_ui/ui/home_page.h"
 #include "recovery_ui/ui/install_confirm_page.h"
 #include "recovery_ui/ui/log_viewer_page.h"
@@ -933,10 +934,12 @@ void ScreenRecoveryUI::RunTerminal() {
       point.y(point.y() - gr_overscan_offset_y());
 
       if (layout.back_bounds.Contains(point.x(), point.y())) {
+        recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kClick);
         break;
       }
       if (!layout.scroll_bottom_bounds.Empty() &&
           layout.scroll_bottom_bounds.Contains(point.x(), point.y())) {
+        recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kClick);
         scroll_offset = 0;
         redraw_terminal();
         continue;
@@ -944,6 +947,7 @@ void ScreenRecoveryUI::RunTerminal() {
 
       const auto hit = keyboard.HandleTap(point.x(), point.y());
       if (hit.consumed) {
+        recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kTick);
         if (!hit.bytes.empty()) {
           scroll_offset = 0;
           pty.Write(hit.bytes);
@@ -1944,10 +1948,12 @@ void ScreenRecoveryUI::ShowFile(const std::string& filename) {
       point.y(point.y() - gr_overscan_offset_y());
 
       if (layout.back_bounds.Contains(point.x(), point.y())) {
+        recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kClick);
         break;
       }
       if (!layout.clear_query_bounds.Empty() &&
           layout.clear_query_bounds.Contains(point.x(), point.y())) {
+        recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kTick);
         state.query.clear();
         state.active_match = 0;
         redraw_viewer();
@@ -1955,6 +1961,7 @@ void ScreenRecoveryUI::ShowFile(const std::string& filename) {
       }
       if (!layout.prev_match_bounds.Empty() &&
           layout.prev_match_bounds.Contains(point.x(), point.y())) {
+        recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kTick);
         --state.active_match;
         jump_to_active_match();
         redraw_viewer();
@@ -1962,12 +1969,14 @@ void ScreenRecoveryUI::ShowFile(const std::string& filename) {
       }
       if (!layout.next_match_bounds.Empty() &&
           layout.next_match_bounds.Contains(point.x(), point.y())) {
+        recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kTick);
         ++state.active_match;
         jump_to_active_match();
         redraw_viewer();
         continue;
       }
       if (layout.search_bar_bounds.Contains(point.x(), point.y())) {
+        recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kClick);
         state.keyboard_open = !state.keyboard_open;
         redraw_viewer();
         continue;
@@ -1975,6 +1984,7 @@ void ScreenRecoveryUI::ShowFile(const std::string& filename) {
       if (state.keyboard_open) {
         const auto hit = keyboard.HandleTap(point.x(), point.y());
         if (hit.consumed) {
+          recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kTick);
           if (!hit.bytes.empty()) {
             if (hit.bytes == "\r" || hit.bytes == "\n") {
               state.keyboard_open = false;
@@ -2015,9 +2025,11 @@ void ScreenRecoveryUI::ShowFile(const std::string& filename) {
       } else {
         const int step = std::max(1, layout.visible_rows - 2);
         if (layout.page_up_bounds.Contains(point.x(), point.y())) {
+          recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kClick);
           state.top_visual_line = std::max(0, state.top_visual_line - step);
           redraw_viewer();
         } else if (layout.page_down_bounds.Contains(point.x(), point.y())) {
+          recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kClick);
           state.top_visual_line = std::min(layout.max_top_line, state.top_visual_line + step);
           redraw_viewer();
         }
@@ -2111,6 +2123,8 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
       for (size_t i = 0; i < home_card_bounds_.size(); ++i) {
         if (home_card_bounds_[i].Contains(point.x(), point.y())) {
           LOG(INFO) << "Home touch hit card " << i;
+          recovery_ui::ui::Haptics::Perform(i == 4 ? recovery_ui::ui::HapticEffect::kHeavyClick
+                                                   : recovery_ui::ui::HapticEffect::kClick);
           int old_sel = menu_->selection();
           new_sel = menu_->Select(static_cast<int>(i));
           if (new_sel != -1 && new_sel != old_sel) {
@@ -2125,10 +2139,21 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
     if (menu_->AsTextMenu() != nullptr) {
       if (!fastbootd_logo_enabled_ && !menu_->IsMain() &&
           menu_page_layout_.back_bounds.Contains(point.x(), point.y())) {
+        recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kClick);
         return Device::kGoBack;
       }
       for (const auto& hit : menu_page_layout_.items) {
         if (hit.bounds.Contains(point.x(), point.y())) {
+          const auto* text_menu = menu_->AsTextMenu();
+          const std::string item_text =
+              (hit.index >= 0 && static_cast<size_t>(hit.index) < text_menu->ItemsCount())
+                  ? text_menu->TextItem(static_cast<size_t>(hit.index))
+                  : "";
+          const bool heavy = (item_text == "Install" || item_text == "Format data" ||
+                              item_text == "Factory data reset" || item_text == "Factory reset" ||
+                              item_text == "Power off");
+          recovery_ui::ui::Haptics::Perform(heavy ? recovery_ui::ui::HapticEffect::kHeavyClick
+                                                  : recovery_ui::ui::HapticEffect::kClick);
           int old_sel = menu_->selection();
           new_sel = menu_->Select(hit.index);
           if (new_sel != -1 && new_sel != old_sel) {

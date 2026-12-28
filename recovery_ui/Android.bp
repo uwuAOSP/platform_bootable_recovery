@@ -61,6 +61,7 @@ cc_library {
         "ui.cpp",
         "ui/canvas.cpp",
         "ui/fastbootd_page.cpp",
+        "ui/haptics.cpp",
         "ui/home_page.cpp",
         "ui/install_confirm_page.cpp",
         "ui/log_viewer_page.cpp",
