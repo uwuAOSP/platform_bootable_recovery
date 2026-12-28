@@ -44,6 +44,11 @@ FaceData GetFace(Typeface typeface, Weight weight) {
                 : FaceData{fontdata::kOutfitRegular, fontdata::kOutfitRegularData,
                            fontdata::kOutfitRegularAscent, fontdata::kOutfitRegularDescent};
   }
+  if (weight == Weight::kMedium) {
+    return FaceData{fontdata::kGoogleSansFlexMedium, fontdata::kGoogleSansFlexMediumData,
+                    fontdata::kGoogleSansFlexMediumAscent,
+                    fontdata::kGoogleSansFlexMediumDescent};
+  }
   return bold ? FaceData{fontdata::kGoogleSansFlexBold, fontdata::kGoogleSansFlexBoldData,
                          fontdata::kGoogleSansFlexBoldAscent,
                          fontdata::kGoogleSansFlexBoldDescent}

@@ -57,6 +57,7 @@
 #include "recovery_ui/ui.h"
 #include "recovery_ui/ui/fastbootd_page.h"
 #include "recovery_ui/ui/home_page.h"
+#include "recovery_ui/ui/install_confirm_page.h"
 #include "recovery_ui/ui/progress_page.h"
 #include "recovery_ui/ui/pty_session.h"
 #include "recovery_ui/ui/terminal_page.h"
@@ -1023,6 +1024,15 @@ void ScreenRecoveryUI::DrawMenuPageLocked(TextMenu* text_menu) {
   }
 
   recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+  if (recovery_ui::ui::InstallConfirmPage::ShouldUseInstallConfirmPage(text_menu->text_headers(),
+                                                                       items)) {
+    recovery_ui::ui::InstallConfirmPage::Draw(
+        canvas, recovery_ui::ui::DefaultTheme(), margin_width_, margin_height_,
+        text_menu->text_headers(), items, text_menu->selection(), !text_menu->IsMain(),
+        &menu_page_layout_);
+    text_menu->SetMaxDisplayItems(items.size());
+    return;
+  }
   if (recovery_ui::ui::ProgressPage::ShouldUseSideloadWaitingPage(text_menu->text_headers(),
                                                                   items)) {
     recovery_ui::ui::ProgressPage::DrawSideloadWaiting(

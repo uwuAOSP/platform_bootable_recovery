@@ -19,6 +19,7 @@ enum class Typeface {
 
 enum class Weight {
   kRegular,
+  kMedium,
   kBold,
 };
 
@@ -49,6 +50,9 @@ enum class Icon {
   kBatteryCharging60,
   kBatteryCharging80,
   kBatteryChargingFull,
+  kFolderZip,
+  kFolder,
+  kSchedule,
 };
 
 enum class IconVariant {

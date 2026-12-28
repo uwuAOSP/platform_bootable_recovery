@@ -22,9 +22,11 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -216,6 +218,44 @@ InstallResult ApplyFromStorage(Device* device, VolumeInfo& vi) {
   if (path.empty()) {
     VolumeManager::Instance()->volumeUnmount(vi.mId);
     return INSTALL_NONE;
+  }
+
+  // Confirm package details before flashing.
+  if (ui->IsTextVisible()) {
+    const size_t slash = path.find_last_of('/');
+    const std::string filename = (slash != std::string::npos) ? path.substr(slash + 1) : path;
+    const std::string dir = (slash != std::string::npos && slash > 0) ? path.substr(0, slash) : "/";
+    std::vector<std::string> headers{ "Install this package?", filename, "Path: " + dir };
+    struct stat sb {};
+    if (stat(path.c_str(), &sb) == 0) {
+      char size_buf[32];
+      const double bytes = static_cast<double>(sb.st_size);
+      if (bytes >= 1024.0 * 1024.0 * 1024.0) {
+        std::snprintf(size_buf, sizeof(size_buf), "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0));
+      } else if (bytes >= 1024.0 * 1024.0) {
+        std::snprintf(size_buf, sizeof(size_buf), "%.1f MB", bytes / (1024.0 * 1024.0));
+      } else if (bytes >= 1024.0) {
+        std::snprintf(size_buf, sizeof(size_buf), "%.1f KB", bytes / 1024.0);
+      } else {
+        std::snprintf(size_buf, sizeof(size_buf), "%lld B", static_cast<long long>(sb.st_size));
+      }
+      headers.push_back(std::string("Size: ") + size_buf);
+
+      struct tm local {};
+      char time_buf[32];
+      if (localtime_r(&sb.st_mtime, &local) != nullptr &&
+          strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M", &local) > 0) {
+        headers.push_back(std::string("Modified: ") + time_buf);
+      }
+    }
+    const std::vector<std::string> items{ "Install", "Cancel" };
+    const size_t chosen = ui->ShowMenu(
+        headers, items, 0, true,
+        std::bind(&Device::HandleMenuKey, device, std::placeholders::_1, std::placeholders::_2));
+    if (chosen != 0) {
+      VolumeManager::Instance()->volumeUnmount(vi.mId);
+      return INSTALL_NONE;
+    }
   }
 
   // Hint the install function to read from a block map file.

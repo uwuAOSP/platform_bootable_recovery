@@ -9,7 +9,9 @@ C++ header and does not load TTF files or a font rasterizer at runtime.
 
 import argparse
 import hashlib
+import io
 import json
+import subprocess
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -79,8 +81,14 @@ SYMBOLS = {
     "BatteryChargingFull": 1048377,
 }
 
+SVG_SYMBOLS = [
+    ("FolderZip", "folder_zip"),
+    ("Folder", "folder"),
+    ("Schedule", "schedule"),
+]
 
-def append_glyph_data(output, prefix, font, codepoints):
+
+def append_glyph_data(output, prefix, font, codepoints, extra_svg_paths=()):
     blob = bytearray()
     glyphs = []
     for codepoint in codepoints:
@@ -106,12 +114,40 @@ def append_glyph_data(output, prefix, font, codepoints):
         advance = round(font.getlength(character) * 64)
         glyphs.append((offset, len(blob) - offset, width, height, left, top, advance))
 
+    for svg_path in extra_svg_paths:
+        png_bytes = subprocess.check_output(
+            ["rsvg-convert", "-w", str(SIZE), "-h", str(SIZE), str(svg_path)]
+        )
+        img = Image.open(io.BytesIO(png_bytes)).convert("RGBA")
+        alpha = img.getchannel("A")
+        bbox = alpha.getbbox()
+        if bbox:
+            left, top, right, bottom = bbox
+            cropped = alpha.crop(bbox)
+            width, height = right - left, bottom - top
+            pixels = cropped.tobytes()
+            # Align SVG top relative to the 96px em baseline (ascent ~= 80).
+            glyph_top = top - 80
+        else:
+            left, glyph_top, width, height, pixels = 0, 0, 0, 0, b""
+
+        offset = len(blob)
+        pos = 0
+        while pos < len(pixels):
+            end = pos + 1
+            while end < len(pixels) and pixels[end] == pixels[pos] and end - pos < 255:
+                end += 1
+            blob.extend((end - pos, pixels[pos]))
+            pos = end
+
+        glyphs.append((offset, len(blob) - offset, width, height, left, glyph_top, SIZE * 64))
+
     output.append(f"inline constexpr uint8_t k{prefix}Data[] = {{")
     output.extend(
         ",".join(str(value) for value in blob[pos : pos + 32]) + ","
         for pos in range(0, len(blob), 32)
     )
-    output.extend(["};", f"inline constexpr Glyph k{prefix}[{len(codepoints)}] = {{"])
+    output.extend(["};", f"inline constexpr Glyph k{prefix}[{len(glyphs)}] = {{"])
     output.extend("{" + ",".join(map(str, glyph)) + "}," for glyph in glyphs)
     output.append("};")
 
@@ -140,13 +176,25 @@ def main():
         if actual_hash != expected_hash:
             raise SystemExit(f"{source.name}: SHA-256 mismatch ({actual_hash})")
 
-        for style, weight in (("Regular", 400), ("Bold", 700)):
+        weights = (
+            (("Regular", 400, 0, 24), ("Medium", 500, 100, 36), ("Bold", 700, 0, 24))
+            if family == "GoogleSansFlex"
+            else (("Regular", 400, 0, 24), ("Bold", 700, 0, 24))
+        )
+        for style, weight, roundness, optical in weights:
             font = ImageFont.truetype(str(source), SIZE, layout_engine=ImageFont.Layout.BASIC)
             axes = font.get_variation_axes()
             values = []
             for axis in axes:
                 name = axis["name"].lower()
-                value = weight if b"weight" in name else 24 if b"optical" in name else axis["default"]
+                if b"weight" in name:
+                    value = weight
+                elif b"optical" in name:
+                    value = optical
+                elif b"round" in name:
+                    value = roundness
+                else:
+                    value = axis["default"]
                 values.append(max(axis["minimum"], min(axis["maximum"], value)))
             font.set_variation_by_axes(values)
             ascent, descent = font.getmetrics()
@@ -204,10 +252,12 @@ def main():
             [f"inline constexpr int kSymbols{style}Ascent = {ascent};",
              f"inline constexpr int kSymbols{style}Descent = {descent};"]
         )
+        svg_suffix = "_fill1.svg" if filled else ".svg"
+        svg_paths = [ROOT / "fonts/symbols" / f"{slug}{svg_suffix}" for _, slug in SVG_SYMBOLS]
         append_glyph_data(
-            output, f"Symbols{style}", symbols, [*SYMBOLS.values()]
+            output, f"Symbols{style}", symbols, [*SYMBOLS.values()], extra_svg_paths=svg_paths
         )
-    output.append(f"inline constexpr int kSymbolCount = {len(SYMBOLS)};")
+    output.append(f"inline constexpr int kSymbolCount = {len(SYMBOLS) + len(SVG_SYMBOLS)};")
 
     output.extend(["}  // namespace recovery_ui::text::fontdata", ""])
     target = args.out / "font_data.h"

@@ -511,6 +511,42 @@ void Canvas::DrawIconCentered(text::Icon icon, Rect bounds, int pixel_size, Colo
   }
 }
 
+void Canvas::DrawIconGradientCentered(text::Icon icon, Rect bounds, int pixel_size,
+                                      Color start_color, Color mid_color, Color end_color,
+                                      text::IconVariant variant) {
+  if (bounds.Empty()) return;
+  auto mask = GetIconMask(icon, pixel_size, variant);
+  const int x = bounds.x + (bounds.w - mask->ink_width) / 2 - mask->ink_left;
+  const int y = bounds.y + (bounds.h - mask->ink_height) / 2 - mask->ink_top;
+  const Rect dst{x, y, mask->width, mask->height};
+  const Rect clipped = dst.Intersect(ClipRect());
+  if (clipped.Empty()) return;
+
+  auto row_surface = GRSurface::Create(clipped.w, 1, clipped.w, 1);
+  if (!row_surface) return;
+
+  auto lerp_u8 = [](uint8_t a, uint8_t b, float t) -> uint8_t {
+    return static_cast<uint8_t>(std::lround(a + (b - a) * t));
+  };
+
+  const int src_x0 = clipped.x - x;
+  const int src_y0 = clipped.y - y;
+  const float denom = static_cast<float>(std::max(1, mask->ink_height - 1));
+  for (int row = 0; row < clipped.h; ++row) {
+    const int sy = src_y0 + row;
+    const uint8_t* src_row = mask->alpha.data() + static_cast<size_t>(sy) * mask->width + src_x0;
+    std::copy(src_row, src_row + clipped.w, row_surface->data());
+
+    const float t = std::clamp(static_cast<float>(sy - mask->ink_top) / denom, 0.0f, 1.0f);
+    const Color c0 = t < 0.5f ? start_color : mid_color;
+    const Color c1 = t < 0.5f ? mid_color : end_color;
+    const float local_t = t < 0.5f ? (t * 2.0f) : ((t - 0.5f) * 2.0f);
+    gr_color(lerp_u8(c0.r, c1.r, local_t), lerp_u8(c0.g, c1.g, local_t),
+             lerp_u8(c0.b, c1.b, local_t), lerp_u8(c0.a, c1.a, local_t));
+    gr_texticon(clipped.x, clipped.y + row, row_surface.get());
+  }
+}
+
 void Canvas::DrawAlphaMask(const uint8_t* alpha, int width, int height, int x, int y, Color color) {
   DrawAlphaMaskClipped(alpha, width, height, x, y, color);
 }
