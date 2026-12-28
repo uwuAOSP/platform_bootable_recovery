@@ -63,6 +63,7 @@
 #include "recovery_ui/ui/progress_page.h"
 #include "recovery_ui/ui/pty_session.h"
 #include "recovery_ui/ui/terminal_page.h"
+#include "recovery_ui/ui/transition.h"
 #include "recovery_ui/ui/virtual_keyboard.h"
 #include "recovery_ui/ui/warning_page.h"
 
@@ -877,7 +878,20 @@ void ScreenRecoveryUI::RunTerminal() {
   }
   const std::string motd = recovery_ui::ui::TerminalPage::BuildWelcomeMotd(dev_info);
   buffer.Feed(motd.data(), motd.size());
-  redraw_terminal();
+  {
+    std::lock_guard<std::mutex> lg(updateMutex);
+    recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+    recovery_ui::ui::TerminalPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                        margin_height_, buffer, keyboard, scroll_offset, &layout);
+    auto to_frame = gr_capture_frame();
+    if (last_page_frame_ && to_frame) {
+      recovery_ui::ui::PageTransition::Play(last_page_frame_.get(), to_frame.get(),
+                                            recovery_ui::ui::TransitionType::kSlideUp);
+    } else {
+      gr_flip();
+    }
+    last_page_frame_.reset();
+  }
 
   recovery_ui::ui::PtySession pty;
   if (!pty.Start(&buffer, layout.visible_rows, layout.visible_cols, [&]() {
@@ -963,6 +977,14 @@ void ScreenRecoveryUI::RunTerminal() {
   }
 
   pty.Stop();
+  {
+    std::lock_guard<std::mutex> lg(updateMutex);
+    recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+    recovery_ui::ui::TerminalPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                        margin_height_, buffer, keyboard, scroll_offset, &layout);
+    last_page_frame_ = gr_capture_frame();
+    next_transition_pop_ = true;
+  }
   Redraw();
 }
 
@@ -1888,7 +1910,20 @@ void ScreenRecoveryUI::ShowFile(const std::string& filename) {
         std::clamp(target - layout.visible_rows / 3, 0, layout.max_top_line);
   };
 
-  redraw_viewer();
+  {
+    std::lock_guard<std::mutex> lg(updateMutex);
+    recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+    recovery_ui::ui::LogViewerPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                         margin_height_, state, keyboard, &layout);
+    auto to_frame = gr_capture_frame();
+    if (last_page_frame_ && to_frame) {
+      recovery_ui::ui::PageTransition::Play(last_page_frame_.get(), to_frame.get(),
+                                            recovery_ui::ui::TransitionType::kPush);
+    } else {
+      gr_flip();
+    }
+    last_page_frame_.reset();
+  }
   FlushKeys();
 
   while (true) {
@@ -2224,9 +2259,28 @@ size_t ScreenRecoveryUI::ShowMenu(std::unique_ptr<Menu>&& menu, bool menu_only,
 
   CHECK(menu != nullptr);
 
-  // Starts and displays the menu
-  menu_ = std::move(menu);
-  Redraw();
+  // Starts and displays the menu with M3 page transition if we have a previous frame.
+  {
+    std::lock_guard<std::mutex> lg(updateMutex);
+    menu_ = std::move(menu);
+    const bool is_main = menu_->IsMain();
+    if (last_page_frame_ && show_text) {
+      draw_screen_locked();
+      auto to_frame = gr_capture_frame();
+      if (to_frame) {
+        const auto type =
+            (next_transition_pop_ || is_main) ? recovery_ui::ui::TransitionType::kPop
+                                              : recovery_ui::ui::TransitionType::kPush;
+        recovery_ui::ui::PageTransition::Play(last_page_frame_.get(), to_frame.get(), type);
+      } else {
+        gr_flip();
+      }
+      last_page_frame_.reset();
+      next_transition_pop_ = false;
+    } else {
+      update_screen_locked();
+    }
+  }
 
   int selected = menu_->selection();
   int chosen_item = -1;
@@ -2317,7 +2371,16 @@ size_t ScreenRecoveryUI::ShowMenu(std::unique_ptr<Menu>&& menu, bool menu_only,
     }
   }
 
-  menu_.reset();
+  {
+    std::lock_guard<std::mutex> lg(updateMutex);
+    if (show_text) {
+      draw_screen_locked();
+      last_page_frame_ = gr_capture_frame();
+      next_transition_pop_ =
+          (chosen_item == Device::kGoBack || chosen_item == Device::kGoHome);
+    }
+    menu_.reset();
+  }
 
   return chosen_item;
 }

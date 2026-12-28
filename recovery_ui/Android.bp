@@ -70,6 +70,7 @@ cc_library {
         "ui/pty_session.cpp",
         "ui/scaffold.cpp",
         "ui/terminal_page.cpp",
+        "ui/transition.cpp",
         "ui/virtual_keyboard.cpp",
         "ui/warning_page.cpp",
         "ui/widgets.cpp",

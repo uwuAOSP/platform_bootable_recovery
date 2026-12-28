@@ -416,6 +416,18 @@ void gr_flip() {
   gr_draw = gr_backend->Flip();
 }
 
+std::unique_ptr<GRSurface> gr_capture_frame() {
+  if (gr_draw == nullptr || gr_draw->data() == nullptr) return nullptr;
+  auto surface = GRSurface::Create(gr_draw->width, gr_draw->height, gr_draw->row_bytes,
+                                   gr_draw->pixel_bytes);
+  if (!surface) return nullptr;
+  // Backend-owned surfaces (e.g. GRSurfaceDrm) leave GRSurface::data_size_ uninitialized;
+  // always compute the byte size from height * row_bytes.
+  const size_t copy_bytes = std::min(surface->data_size(), gr_draw->height * gr_draw->row_bytes);
+  memcpy(surface->data(), gr_draw->data(), copy_bytes);
+  return surface;
+}
+
 int gr_save_screenshot(const char* dest) {
   if (gr_draw == nullptr || gr_draw->pixel_bytes != 4) return -1;
   FILE* fp = fopen(dest, "wbe");

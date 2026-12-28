@@ -133,6 +133,8 @@ int gr_overscan_offset_y();
 GRRotation gr_touch_rotation();
 
 void gr_flip();
+// Captures a copy of the current draw buffer into a new GRSurface (call before gr_flip()).
+std::unique_ptr<GRSurface> gr_capture_frame();
 // Writes the current draw buffer as an RGB PNG. Draw the frame first; call before gr_flip().
 int gr_save_screenshot(const char* dest);
 void gr_fb_blank(bool blank);
