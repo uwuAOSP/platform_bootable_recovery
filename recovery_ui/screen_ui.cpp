@@ -2162,8 +2162,14 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
                                                    : recovery_ui::ui::HapticEffect::kClick);
           int old_sel = menu_->selection();
           new_sel = menu_->Select(static_cast<int>(i));
-          if (new_sel != -1 && new_sel != old_sel) {
-            update_screen_locked();
+          draw_screen_locked();
+          if (auto base = gr_capture_frame()) {
+            const float scale = static_cast<float>(std::min(ScreenWidth(), ScreenHeight())) / 380.0f;
+            const int card_r = static_cast<int>(std::lround(24.0f * scale));
+            recovery_ui::ui::PageTransition::PlayRipple(base.get(), home_card_bounds_[i], card_r,
+                                                        point.x(), point.y(), scale);
+          } else if (new_sel != -1 && new_sel != old_sel) {
+            gr_flip();
           }
           return new_sel;
         }
@@ -2175,6 +2181,13 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
       if (!fastbootd_logo_enabled_ && !menu_->IsMain() &&
           menu_page_layout_.back_bounds.Contains(point.x(), point.y())) {
         recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kClick);
+        draw_screen_locked();
+        if (auto base = gr_capture_frame()) {
+          const float scale = static_cast<float>(std::min(ScreenWidth(), ScreenHeight())) / 380.0f;
+          recovery_ui::ui::PageTransition::PlayRipple(base.get(), menu_page_layout_.back_bounds,
+                                                      menu_page_layout_.back_bounds.h / 2,
+                                                      point.x(), point.y(), scale);
+        }
         return Device::kGoBack;
       }
       for (const auto& hit : menu_page_layout_.items) {
@@ -2191,8 +2204,14 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
                                                   : recovery_ui::ui::HapticEffect::kClick);
           int old_sel = menu_->selection();
           new_sel = menu_->Select(hit.index);
-          if (new_sel != -1 && new_sel != old_sel) {
-            update_screen_locked();
+          draw_screen_locked();
+          if (auto base = gr_capture_frame()) {
+            const float scale = static_cast<float>(std::min(ScreenWidth(), ScreenHeight())) / 380.0f;
+            const int r = std::min(hit.bounds.h / 2, static_cast<int>(std::lround(18.0f * scale)));
+            recovery_ui::ui::PageTransition::PlayRipple(base.get(), hit.bounds, r, point.x(),
+                                                        point.y(), scale);
+          } else if (new_sel != -1 && new_sel != old_sel) {
+            gr_flip();
           }
           return new_sel;
         }

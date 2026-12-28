@@ -6,6 +6,7 @@
 #pragma once
 
 #include "minui/minui.h"
+#include "recovery_ui/ui/theme.h"
 
 namespace recovery_ui::ui {
 
@@ -25,6 +26,14 @@ class PageTransition {
   // Plays a frame-paced M3 Emphasized Decelerate transition using gr_flip().
   static void Play(const GRSurface* from, const GRSurface* to, TransitionType type,
                    int duration_ms = 240);
+
+  // Composites a single Material 3 Ripple frame (matching AndroidX RippleAnimation.kt) at |elapsed_ms|.
+  static void CompositeRipple(const GRSurface* base, Rect bounds, int corner_radius, int touch_x,
+                              int touch_y, float elapsed_ms, float scale = 3.0f);
+
+  // Plays a snappy Material 3 bounded ripple on |bounds| starting at (touch_x, touch_y).
+  static void PlayRipple(const GRSurface* base, Rect bounds, int corner_radius, int touch_x,
+                         int touch_y, float scale = 3.0f);
 };
 
 }  // namespace recovery_ui::ui
