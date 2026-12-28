@@ -197,7 +197,8 @@ void VirtualKeyboard::ResetModifiers() {
   alt_latched_ = false;
 }
 
-void VirtualKeyboard::Draw(Canvas& canvas, const Theme& theme, Rect bounds) {
+void VirtualKeyboard::Draw(Canvas& canvas, const Theme& theme, Rect bounds,
+                           bool show_terminal_bar) {
   keys_.clear();
   if (bounds.Empty()) return;
 
@@ -215,89 +216,92 @@ void VirtualKeyboard::Draw(Canvas& canvas, const Theme& theme, Rect bounds) {
   const int usable_w = bounds.w - 2 * pad_x;
   const int usable_h = bounds.h - pad_top - pad_bot;
 
-  // 2-row uwuTerminal accessory key bar + 4 Gboard key rows.
-  const int tool_row_h = std::max(canvas.Dp(30), (usable_h * 11) / 100);
-  const int tool_block_h = 2 * tool_row_h + tool_gap;
-  const int rows_area_h = std::max(1, usable_h - tool_block_h - section_gap);
+  // Optional 2-row uwuTerminal accessory key bar + 4 Gboard key rows.
+  const int tool_row_h = show_terminal_bar ? std::max(canvas.Dp(30), (usable_h * 11) / 100) : 0;
+  const int tool_block_h = show_terminal_bar ? (2 * tool_row_h + tool_gap) : 0;
+  const int rows_area_h =
+      std::max(1, usable_h - (show_terminal_bar ? (tool_block_h + section_gap) : 0));
   const int row_h = std::max(canvas.Dp(38), (rows_area_h - 3 * v_gap) / 4);
   const int key_r = canvas.Dp(8);
   const int tool_r = canvas.Dp(9);
 
-  // Subtle dark container behind the 2-row uwuTerminal accessory bar.
-  canvas.FillRect(Rect{bounds.x, bounds.y, bounds.w, pad_top + tool_block_h + canvas.Dp(5)},
-                  kTermBarBg);
-
-  enum class ToolStyle { kMod, kNav, kArrow };
-  struct ToolSpec {
-    const char* label;
-    const char* payload;
-    KeyKind kind;
-    ToolStyle style;
-  };
-  const std::array<std::array<ToolSpec, 7>, 2> tool_rows = {{
-      {{
-          {"ESC", "\x1b", KeyKind::kRawBytes, ToolStyle::kMod},
-          {"TAB", "\t", KeyKind::kRawBytes, ToolStyle::kMod},
-          {"HOME", "\x1b[H", KeyKind::kRawBytes, ToolStyle::kNav},
-          {"PGUP", "\x1b[5~", KeyKind::kRawBytes, ToolStyle::kNav},
-          {"/", "/", KeyKind::kText, ToolStyle::kNav},
-          {"^", "\x1b[A", KeyKind::kRawBytes, ToolStyle::kArrow},
-          {"CLR", "\x0c", KeyKind::kRawBytes, ToolStyle::kMod},
-      }},
-      {{
-          {"CTRL", "", KeyKind::kToggleCtrl, ToolStyle::kMod},
-          {"ALT", "", KeyKind::kToggleAlt, ToolStyle::kMod},
-          {"END", "\x1b[F", KeyKind::kRawBytes, ToolStyle::kNav},
-          {"PGDN", "\x1b[6~", KeyKind::kRawBytes, ToolStyle::kNav},
-          {"<", "\x1b[D", KeyKind::kRawBytes, ToolStyle::kArrow},
-          {"v", "\x1b[B", KeyKind::kRawBytes, ToolStyle::kArrow},
-          {">", "\x1b[C", KeyKind::kRawBytes, ToolStyle::kArrow},
-      }},
-  }};
-
   int y = bounds.y + pad_top;
-  const int tool_cols = 7;
-  const int tool_w = (usable_w - (tool_cols - 1) * tool_gap) / tool_cols;
-  for (int row_idx = 0; row_idx < 2; ++row_idx) {
-    int tx = bounds.x + pad_x;
-    for (int col = 0; col < tool_cols; ++col) {
-      const auto& t = tool_rows[static_cast<size_t>(row_idx)][static_cast<size_t>(col)];
-      const int w = (col == tool_cols - 1) ? (bounds.x + pad_x + usable_w - tx) : tool_w;
-      const Rect r{tx, y, w, tool_row_h};
-      const bool active = (t.kind == KeyKind::kToggleCtrl && ctrl_latched_) ||
-                          (t.kind == KeyKind::kToggleAlt && alt_latched_);
+  if (show_terminal_bar) {
+    // Subtle dark container behind the 2-row uwuTerminal accessory bar.
+    canvas.FillRect(Rect{bounds.x, bounds.y, bounds.w, pad_top + tool_block_h + canvas.Dp(5)},
+                    kTermBarBg);
 
-      Color bg = kTermNavBg;
-      Color fg = theme.brand_title_white;
-      if (active) {
-        bg = kKbActiveBg;
-      } else if (t.style == ToolStyle::kMod) {
-        bg = kTermModBg;
-      } else if (t.style == ToolStyle::kArrow) {
-        bg = kTermArrowBg;
-        fg = kTermArrowFg;
-      }
+    enum class ToolStyle { kMod, kNav, kArrow };
+    struct ToolSpec {
+      const char* label;
+      const char* payload;
+      KeyKind kind;
+      ToolStyle style;
+    };
+    const std::array<std::array<ToolSpec, 7>, 2> tool_rows = {{
+        {{
+            {"ESC", "\x1b", KeyKind::kRawBytes, ToolStyle::kMod},
+            {"TAB", "\t", KeyKind::kRawBytes, ToolStyle::kMod},
+            {"HOME", "\x1b[H", KeyKind::kRawBytes, ToolStyle::kNav},
+            {"PGUP", "\x1b[5~", KeyKind::kRawBytes, ToolStyle::kNav},
+            {"/", "/", KeyKind::kText, ToolStyle::kNav},
+            {"^", "\x1b[A", KeyKind::kRawBytes, ToolStyle::kArrow},
+            {"CLR", "\x0c", KeyKind::kRawBytes, ToolStyle::kMod},
+        }},
+        {{
+            {"CTRL", "", KeyKind::kToggleCtrl, ToolStyle::kMod},
+            {"ALT", "", KeyKind::kToggleAlt, ToolStyle::kMod},
+            {"END", "\x1b[F", KeyKind::kRawBytes, ToolStyle::kNav},
+            {"PGDN", "\x1b[6~", KeyKind::kRawBytes, ToolStyle::kNav},
+            {"<", "\x1b[D", KeyKind::kRawBytes, ToolStyle::kArrow},
+            {"v", "\x1b[B", KeyKind::kRawBytes, ToolStyle::kArrow},
+            {">", "\x1b[C", KeyKind::kRawBytes, ToolStyle::kArrow},
+        }},
+    }};
 
-      canvas.FillRoundedRect(r, CornerRadii::Uniform(tool_r), bg);
-      if (t.style == ToolStyle::kArrow) {
-        KbIcon icon = KbIcon::kNone;
-        if (std::strcmp(t.label, "^") == 0) icon = KbIcon::kChevronUp;
-        else if (std::strcmp(t.label, "v") == 0) icon = KbIcon::kChevronDown;
-        else if (std::strcmp(t.label, "<") == 0) icon = KbIcon::kChevronLeft;
-        else if (std::strcmp(t.label, ">") == 0) icon = KbIcon::kChevronRight;
-        DrawKbIconCentered(canvas, icon, r, canvas.Dp(20), fg);
-      } else {
-        const bool is_symbol = (std::strlen(t.label) == 1);
-        const int px = canvas.Dp(is_symbol ? 15 : 11);
-        const int tw = canvas.MeasureText(t.label, px, text::Typeface::kGoogleSansFlex,
-                                          text::Weight::kBold);
-        canvas.DrawTextCenteredY(t.label, r.x + (r.w - tw) / 2, r.y, r.h, px,
-                                 text::Typeface::kGoogleSansFlex, text::Weight::kBold, fg);
+    const int tool_cols = 7;
+    const int tool_w = (usable_w - (tool_cols - 1) * tool_gap) / tool_cols;
+    for (int row_idx = 0; row_idx < 2; ++row_idx) {
+      int tx = bounds.x + pad_x;
+      for (int col = 0; col < tool_cols; ++col) {
+        const auto& t = tool_rows[static_cast<size_t>(row_idx)][static_cast<size_t>(col)];
+        const int w = (col == tool_cols - 1) ? (bounds.x + pad_x + usable_w - tx) : tool_w;
+        const Rect r{tx, y, w, tool_row_h};
+        const bool active = (t.kind == KeyKind::kToggleCtrl && ctrl_latched_) ||
+                            (t.kind == KeyKind::kToggleAlt && alt_latched_);
+
+        Color bg = kTermNavBg;
+        Color fg = theme.brand_title_white;
+        if (active) {
+          bg = kKbActiveBg;
+        } else if (t.style == ToolStyle::kMod) {
+          bg = kTermModBg;
+        } else if (t.style == ToolStyle::kArrow) {
+          bg = kTermArrowBg;
+          fg = kTermArrowFg;
+        }
+
+        canvas.FillRoundedRect(r, CornerRadii::Uniform(tool_r), bg);
+        if (t.style == ToolStyle::kArrow) {
+          KbIcon icon = KbIcon::kNone;
+          if (std::strcmp(t.label, "^") == 0) icon = KbIcon::kChevronUp;
+          else if (std::strcmp(t.label, "v") == 0) icon = KbIcon::kChevronDown;
+          else if (std::strcmp(t.label, "<") == 0) icon = KbIcon::kChevronLeft;
+          else if (std::strcmp(t.label, ">") == 0) icon = KbIcon::kChevronRight;
+          DrawKbIconCentered(canvas, icon, r, canvas.Dp(20), fg);
+        } else {
+          const bool is_symbol = (std::strlen(t.label) == 1);
+          const int px = canvas.Dp(is_symbol ? 15 : 11);
+          const int tw = canvas.MeasureText(t.label, px, text::Typeface::kGoogleSansFlex,
+                                            text::Weight::kBold);
+          canvas.DrawTextCenteredY(t.label, r.x + (r.w - tw) / 2, r.y, r.h, px,
+                                   text::Typeface::kGoogleSansFlex, text::Weight::kBold, fg);
+        }
+        keys_.push_back(KeyButton{r, t.kind, t.label, t.payload});
+        tx += w + tool_gap;
       }
-      keys_.push_back(KeyButton{r, t.kind, t.label, t.payload});
-      tx += w + tool_gap;
+      y += tool_row_h + (row_idx == 0 ? tool_gap : section_gap);
     }
-    y += tool_row_h + (row_idx == 0 ? tool_gap : section_gap);
   }
 
   // Baseline-consistent vertical centering for single-character keys so descenders (q, y, p, g, j)

@@ -63,6 +63,7 @@ cc_library {
         "ui/fastbootd_page.cpp",
         "ui/home_page.cpp",
         "ui/install_confirm_page.cpp",
+        "ui/log_viewer_page.cpp",
         "ui/menu_page.cpp",
         "ui/progress_page.cpp",
         "ui/pty_session.cpp",

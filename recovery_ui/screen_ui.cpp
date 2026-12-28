@@ -58,6 +58,7 @@
 #include "recovery_ui/ui/fastbootd_page.h"
 #include "recovery_ui/ui/home_page.h"
 #include "recovery_ui/ui/install_confirm_page.h"
+#include "recovery_ui/ui/log_viewer_page.h"
 #include "recovery_ui/ui/progress_page.h"
 #include "recovery_ui/ui/pty_session.h"
 #include "recovery_ui/ui/terminal_page.h"
@@ -1834,19 +1835,197 @@ void ScreenRecoveryUI::ShowFile(const std::string& filename) {
     return;
   }
 
-  char** old_text = text_;
-  size_t old_text_col = text_col_;
-  size_t old_text_row = text_row_;
+  recovery_ui::ui::LogViewerState state;
+  const size_t slash = filename.find_last_of('/');
+  state.title = (slash != std::string::npos) ? filename.substr(slash + 1) : filename;
 
-  // Swap in the alternate screen and clear it.
-  text_ = file_viewer_text_;
-  ClearText();
+  // Read up to the last 2 MB of the log file so huge logs open instantaneously.
+  struct stat sb {};
+  if (fstat(fileno(fp.get()), &sb) == 0 && sb.st_size > 2 * 1024 * 1024) {
+    fseeko(fp.get(), sb.st_size - 2 * 1024 * 1024, SEEK_SET);
+    int ch;
+    while ((ch = getc(fp.get())) != EOF && ch != '\n') {}
+  }
 
-  ShowFile(fp.get());
+  std::string line;
+  int ch;
+  while ((ch = getc(fp.get())) != EOF) {
+    if (ch == '\r') continue;
+    if (ch == '\n') {
+      state.lines.push_back(std::move(line));
+      line.clear();
+    } else if (ch >= 32 && ch <= 126) {
+      line.push_back(static_cast<char>(ch));
+    } else if (ch == '\t') {
+      line.append(4, ' ');
+    }
+  }
+  if (!line.empty()) {
+    state.lines.push_back(std::move(line));
+  }
 
-  text_ = old_text;
-  text_col_ = old_text_col;
-  text_row_ = old_text_row;
+  recovery_ui::ui::VirtualKeyboard keyboard;
+  recovery_ui::ui::LogViewerLayout layout{};
+
+  auto redraw_viewer = [&]() {
+    std::lock_guard<std::mutex> lg(updateMutex);
+    recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+    recovery_ui::ui::LogViewerPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                         margin_height_, state, keyboard, &layout);
+    gr_flip();
+  };
+
+  auto jump_to_active_match = [&]() {
+    if (layout.match_count <= 0) return;
+    state.active_match = (state.active_match % layout.match_count + layout.match_count) %
+                         layout.match_count;
+    const int target = layout.match_visual_lines[static_cast<size_t>(state.active_match)];
+    state.top_visual_line =
+        std::clamp(target - layout.visible_rows / 3, 0, layout.max_top_line);
+  };
+
+  redraw_viewer();
+  FlushKeys();
+
+  while (true) {
+    const InputEvent evt = WaitInputEvent();
+    if (evt.type() == EventType::EXTRA && evt.key() == static_cast<int>(KeyError::INTERRUPTED)) {
+      break;
+    }
+    if (evt.type() == EventType::KEY) {
+      const int key = evt.key();
+      if (key == KEY_BACK || key == KEY_ESC || key == KEY_POWER) {
+        if (state.keyboard_open && key != KEY_POWER) {
+          state.keyboard_open = false;
+          redraw_viewer();
+          continue;
+        }
+        break;
+      }
+      if (key == KEY_VOLUMEUP || key == KEY_UP || key == KEY_PAGEUP) {
+        const int step = std::max(1, layout.visible_rows - 2);
+        state.top_visual_line = std::max(0, state.top_visual_line - step);
+        redraw_viewer();
+      } else if (key == KEY_VOLUMEDOWN || key == KEY_DOWN || key == KEY_PAGEDOWN) {
+        const int step = std::max(1, layout.visible_rows - 2);
+        state.top_visual_line = std::min(layout.max_top_line, state.top_visual_line + step);
+        redraw_viewer();
+      } else if (key == KEY_SCROLLUP) {
+        state.top_visual_line = std::max(0, state.top_visual_line - 4);
+        redraw_viewer();
+      } else if (key == KEY_SCROLLDOWN) {
+        state.top_visual_line = std::min(layout.max_top_line, state.top_visual_line + 4);
+        redraw_viewer();
+      }
+    } else if (evt.type() == EventType::TOUCH) {
+      Point p = evt.pos();
+      Point point;
+      const auto scaleX = static_cast<double>(p.x()) / ScreenWidth();
+      const auto scaleY = static_cast<double>(p.y()) / ScreenHeight();
+      switch (gr_touch_rotation()) {
+        case GRRotation::NONE:
+          point.x(ScreenWidth() * scaleX);
+          point.y(ScreenHeight() * scaleY);
+          break;
+        case GRRotation::RIGHT:
+          point.x(ScreenWidth() * scaleY);
+          point.y(ScreenHeight() - (ScreenHeight() * scaleX));
+          break;
+        case GRRotation::DOWN:
+          point.x(ScreenWidth() - (ScreenWidth() * scaleX));
+          point.y(ScreenHeight() - (ScreenHeight() * scaleY));
+          break;
+        case GRRotation::LEFT:
+          point.x(ScreenWidth() - (ScreenWidth() * scaleY));
+          point.y(ScreenHeight() * scaleX);
+          break;
+      }
+      point.x(point.x() - gr_overscan_offset_x());
+      point.y(point.y() - gr_overscan_offset_y());
+
+      if (layout.back_bounds.Contains(point.x(), point.y())) {
+        break;
+      }
+      if (!layout.clear_query_bounds.Empty() &&
+          layout.clear_query_bounds.Contains(point.x(), point.y())) {
+        state.query.clear();
+        state.active_match = 0;
+        redraw_viewer();
+        continue;
+      }
+      if (!layout.prev_match_bounds.Empty() &&
+          layout.prev_match_bounds.Contains(point.x(), point.y())) {
+        --state.active_match;
+        jump_to_active_match();
+        redraw_viewer();
+        continue;
+      }
+      if (!layout.next_match_bounds.Empty() &&
+          layout.next_match_bounds.Contains(point.x(), point.y())) {
+        ++state.active_match;
+        jump_to_active_match();
+        redraw_viewer();
+        continue;
+      }
+      if (layout.search_bar_bounds.Contains(point.x(), point.y())) {
+        state.keyboard_open = !state.keyboard_open;
+        redraw_viewer();
+        continue;
+      }
+      if (state.keyboard_open) {
+        const auto hit = keyboard.HandleTap(point.x(), point.y());
+        if (hit.consumed) {
+          if (!hit.bytes.empty()) {
+            if (hit.bytes == "\r" || hit.bytes == "\n") {
+              state.keyboard_open = false;
+              redraw_viewer();
+              if (layout.match_count > 0) {
+                state.active_match = 0;
+                jump_to_active_match();
+                redraw_viewer();
+              }
+            } else if (hit.bytes == "\x7f" || hit.bytes == "\b") {
+              if (!state.query.empty()) {
+                state.query.pop_back();
+                state.active_match = 0;
+              }
+              redraw_viewer();
+            } else if (hit.bytes.size() == 1 && hit.bytes[0] >= 32 && hit.bytes[0] <= 126) {
+              if (state.query.size() < 48) {
+                state.query.push_back(hit.bytes[0]);
+                state.active_match = 0;
+              }
+              redraw_viewer();
+              if (layout.match_count > 0) {
+                jump_to_active_match();
+                redraw_viewer();
+              }
+            }
+          } else if (hit.needs_redraw) {
+            redraw_viewer();
+          }
+          continue;
+        }
+        // Tapping outside the keyboard dismisses it.
+        if (layout.content_bounds.Contains(point.x(), point.y())) {
+          state.keyboard_open = false;
+          redraw_viewer();
+          continue;
+        }
+      } else {
+        const int step = std::max(1, layout.visible_rows - 2);
+        if (layout.page_up_bounds.Contains(point.x(), point.y())) {
+          state.top_visual_line = std::max(0, state.top_visual_line - step);
+          redraw_viewer();
+        } else if (layout.page_down_bounds.Contains(point.x(), point.y())) {
+          state.top_visual_line = std::min(layout.max_top_line, state.top_visual_line + step);
+          redraw_viewer();
+        }
+      }
+    }
+  }
+
+  Redraw();
 }
 
 std::unique_ptr<Menu> ScreenRecoveryUI::CreateMenu(

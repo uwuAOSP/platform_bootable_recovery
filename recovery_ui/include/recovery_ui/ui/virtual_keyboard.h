@@ -33,8 +33,8 @@ struct KeyHitResult {
 
 class VirtualKeyboard {
  public:
-  // Draws the Gboard-style dark keyboard + terminal accessory bar inside |bounds|.
-  void Draw(Canvas& canvas, const Theme& theme, Rect bounds);
+  // Draws the Gboard-style dark keyboard (with optional 2-row terminal accessory bar) inside |bounds|.
+  void Draw(Canvas& canvas, const Theme& theme, Rect bounds, bool show_terminal_bar = true);
 
   // Handles a tap at screen coordinate (x, y).
   KeyHitResult HandleTap(int x, int y);
