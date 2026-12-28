@@ -60,6 +60,7 @@ cc_library {
         "stub_ui.cpp",
         "ui.cpp",
         "ui/canvas.cpp",
+        "ui/fastbootd_page.cpp",
         "ui/home_page.cpp",
         "ui/menu_page.cpp",
         "ui/scaffold.cpp",

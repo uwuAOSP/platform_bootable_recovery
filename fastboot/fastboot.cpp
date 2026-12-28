@@ -31,9 +31,9 @@
 #include "recovery_ui/ui.h"
 
 static const std::vector<std::pair<std::string, Device::BuiltinAction>> kFastbootMenuActions{
-  { "Reboot system now", Device::REBOOT_FROM_FASTBOOT },
-  { "Enter recovery", Device::ENTER_RECOVERY },
-  { "Reboot to bootloader", Device::REBOOT_BOOTLOADER },
+  { "System", Device::REBOOT_FROM_FASTBOOT },
+  { "Bootloader", Device::REBOOT_BOOTLOADER },
+  { "Recovery", Device::ENTER_RECOVERY },
   { "Power off", Device::SHUTDOWN_FROM_FASTBOOT },
 };
 

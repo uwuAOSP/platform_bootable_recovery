@@ -54,6 +54,7 @@
 #include "recovery_ui/device.h"
 #include "recovery_ui/font.h"
 #include "recovery_ui/ui.h"
+#include "recovery_ui/ui/fastbootd_page.h"
 #include "recovery_ui/ui/home_page.h"
 #include "recovery_ui/ui/warning_page.h"
 
@@ -847,6 +848,19 @@ void ScreenRecoveryUI::DrawHomePageLocked(int selection) {
                                   margin_height_, selection, &home_card_bounds_);
 }
 
+void ScreenRecoveryUI::DrawFastbootdPageLocked(TextMenu* text_menu) {
+  std::vector<std::string> items;
+  items.reserve(text_menu->ItemsCount());
+  for (size_t i = 0; i < text_menu->ItemsCount(); ++i) {
+    items.push_back(text_menu->TextItem(i));
+  }
+  recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+  recovery_ui::ui::FastbootdPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                       margin_height_, title_lines_, items, text_menu->selection(),
+                                       &menu_page_layout_);
+  text_menu->SetMaxDisplayItems(items.size());
+}
+
 void ScreenRecoveryUI::DrawMenuPageLocked(TextMenu* text_menu) {
   std::vector<std::string> items;
   items.reserve(text_menu->ItemsCount());
@@ -991,6 +1005,11 @@ void ScreenRecoveryUI::draw_screen_locked() {
   if (menu_ && menu_->IsMain() && menu_->ItemsCount() == recovery_ui::ui::HomePage::kCardCount &&
       !fastbootd_logo_enabled_) {
     DrawHomePageLocked(menu_->selection());
+    return;
+  }
+
+  if (menu_ && menu_->AsTextMenu() != nullptr && fastbootd_logo_enabled_) {
+    DrawFastbootdPageLocked(menu_->AsTextMenu());
     return;
   }
 
@@ -1728,8 +1747,9 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
       return Device::kNoAction;
     }
 
-    if (menu_->AsTextMenu() != nullptr && !fastbootd_logo_enabled_) {
-      if (!menu_->IsMain() && menu_page_layout_.back_bounds.Contains(point.x(), point.y())) {
+    if (menu_->AsTextMenu() != nullptr) {
+      if (!fastbootd_logo_enabled_ && !menu_->IsMain() &&
+          menu_page_layout_.back_bounds.Contains(point.x(), point.y())) {
         return Device::kGoBack;
       }
       for (const auto& hit : menu_page_layout_.items) {

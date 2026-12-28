@@ -361,6 +361,7 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   void CheckFontsAndIcons();
   void DrawHomePageLocked(int selection);
   void DrawMenuPageLocked(TextMenu* text_menu);
+  void DrawFastbootdPageLocked(TextMenu* text_menu);
 
   // Displays the localized wipe data menu.
   size_t ShowPromptWipeDataMenu(const std::vector<std::string>& backup_headers,
