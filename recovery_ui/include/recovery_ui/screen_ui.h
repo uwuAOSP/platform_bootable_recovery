@@ -582,6 +582,8 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   bool is_battery_less;
 
  private:
+  std::vector<std::string> CollectTextLogLinesLocked() const;
+  void DrawProgressPageLocked();
   void SetLocale(const std::string&);
 
   // Display the background texts for "erasing", "error", "no_command" and "installing" for the

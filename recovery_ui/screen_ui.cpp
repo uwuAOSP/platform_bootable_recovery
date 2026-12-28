@@ -57,6 +57,7 @@
 #include "recovery_ui/ui.h"
 #include "recovery_ui/ui/fastbootd_page.h"
 #include "recovery_ui/ui/home_page.h"
+#include "recovery_ui/ui/progress_page.h"
 #include "recovery_ui/ui/pty_session.h"
 #include "recovery_ui/ui/terminal_page.h"
 #include "recovery_ui/ui/virtual_keyboard.h"
@@ -978,6 +979,42 @@ void ScreenRecoveryUI::DrawFastbootdPageLocked(TextMenu* text_menu) {
   text_menu->SetMaxDisplayItems(items.size());
 }
 
+std::vector<std::string> ScreenRecoveryUI::CollectTextLogLinesLocked() const {
+  std::vector<std::string> lines;
+  if (!text_ || text_rows_ == 0) return lines;
+  lines.reserve(text_rows_);
+  for (size_t i = 0; i < text_rows_; ++i) {
+    const size_t row = (text_row_ + 1 + i) % text_rows_;
+    if (text_[row] && text_[row][0] != '\0') {
+      lines.emplace_back(text_[row]);
+    }
+  }
+  return lines;
+}
+
+void ScreenRecoveryUI::DrawProgressPageLocked() {
+  recovery_ui::ui::ProgressState state;
+  if (current_icon_ == ERASING) {
+    state.kind = recovery_ui::ui::ProgressKind::kErasing;
+  } else if (current_icon_ == ERROR) {
+    state.kind = recovery_ui::ui::ProgressKind::kError;
+  } else if (current_icon_ == INSTALLING_UPDATE || progressBarType != EMPTY) {
+    state.kind = recovery_ui::ui::ProgressKind::kInstalling;
+  } else {
+    state.kind = recovery_ui::ui::ProgressKind::kIdle;
+  }
+  state.determinate = (progressBarType == DETERMINATE);
+  state.fraction = progressScopeStart + progress * progressScopeSize;
+  state.anim_time_sec = static_cast<float>(now());
+  state.stage = stage;
+  state.max_stage = max_stage;
+  state.log_lines = CollectTextLogLinesLocked();
+
+  recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+  recovery_ui::ui::ProgressPage::DrawProgress(canvas, recovery_ui::ui::DefaultTheme(),
+                                              margin_width_, margin_height_, state);
+}
+
 void ScreenRecoveryUI::DrawMenuPageLocked(TextMenu* text_menu) {
   std::vector<std::string> items;
   items.reserve(text_menu->ItemsCount());
@@ -986,6 +1023,15 @@ void ScreenRecoveryUI::DrawMenuPageLocked(TextMenu* text_menu) {
   }
 
   recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+  if (recovery_ui::ui::ProgressPage::ShouldUseSideloadWaitingPage(text_menu->text_headers(),
+                                                                  items)) {
+    recovery_ui::ui::ProgressPage::DrawSideloadWaiting(
+        canvas, recovery_ui::ui::DefaultTheme(), margin_width_, margin_height_,
+        text_menu->text_headers(), items, text_menu->selection(), CollectTextLogLinesLocked(),
+        &menu_page_layout_, static_cast<float>(now()));
+    text_menu->SetMaxDisplayItems(items.size());
+    return;
+  }
   if (recovery_ui::ui::WarningPage::ShouldUseWarningPage(text_menu->text_headers(), items)) {
     recovery_ui::ui::WarningPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
                                        margin_height_, text_menu->text_headers(), items,
@@ -1132,6 +1178,11 @@ void ScreenRecoveryUI::draw_screen_locked() {
 
   if (menu_ && menu_->AsTextMenu() != nullptr && !fastbootd_logo_enabled_) {
     DrawMenuPageLocked(menu_->AsTextMenu());
+    return;
+  }
+
+  if (!menu_ && !fastbootd_logo_enabled_) {
+    DrawProgressPageLocked();
     return;
   }
 
@@ -1367,7 +1418,25 @@ void ScreenRecoveryUI::ProgressThreadLoop() {
         }
       }
 
-      if (redraw) update_progress_locked();
+      // Animate wavy progress bar on Glif installing / sideload waiting screens.
+      bool wavy_active = false;
+      if (show_text && !fastbootd_logo_enabled_) {
+        if (!menu_ && (current_icon_ == INSTALLING_UPDATE || current_icon_ == ERASING ||
+                       progressBarType != EMPTY)) {
+          wavy_active = true;
+        } else if (menu_ && menu_->AsTextMenu() != nullptr && menu_->ItemsCount() == 1) {
+          const auto& hdrs = menu_->AsTextMenu()->text_headers();
+          if (!hdrs.empty() && (hdrs[0] == "ADB Sideload" || hdrs[0] == "Rescue mode")) {
+            wavy_active = true;
+          }
+        }
+      }
+
+      if (wavy_active) {
+        update_screen_locked();
+      } else if (redraw) {
+        update_progress_locked();
+      }
     }
 
     double end = now();
