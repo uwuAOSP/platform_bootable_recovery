@@ -27,6 +27,7 @@
 #include <thread>
 #include <vector>
 
+#include "recovery_ui/ui/menu_page.h"
 #include "recovery_ui/ui/theme.h"
 #include "ui.h"
 
@@ -92,12 +93,17 @@ class DrawInterface {
   virtual int MenuItemHeight() const = 0;
 };
 
+class TextMenu;
+
 // Interface for classes that maintain the menu selection and display.
 class Menu {
  public:
   virtual ~Menu() = default;
   // Returns the current menu selection.
   int selection() const;
+  virtual TextMenu* AsTextMenu() {
+    return nullptr;
+  }
   // Sets the current selection to |sel|. Handle the overflow cases depending on if the menu is
   // scrollable.
   virtual int Select(int sel) = 0;
@@ -170,6 +176,24 @@ class TextMenu : public Menu {
   // Checks if the menu items fit vertically on the screen. Returns true and set the
   // |cur_selection_str| if the items exceed the screen limit.
   bool ItemsOverflow(std::string* cur_selection_str) const;
+
+  TextMenu* AsTextMenu() override {
+    return this;
+  }
+
+  void SetMaxDisplayItems(size_t count) {
+    if (count == 0) count = 1;
+    max_display_items_ = count;
+    calibrated_height_ = true;
+    if (selection_ >= 0) {
+      const size_t sel = static_cast<size_t>(selection_);
+      if (sel < menu_start_) {
+        menu_start_ = sel;
+      } else if (sel >= menu_start_ + max_display_items_) {
+        menu_start_ = sel - max_display_items_ + 1;
+      }
+    }
+  }
 
   // The number of displayable items is only known after we started drawing the menu (to consider logo, header, etc.)
   // Make it settable after the menu is created
@@ -336,6 +360,7 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   void CheckBackgroundTextImages();
   void CheckFontsAndIcons();
   void DrawHomePageLocked(int selection);
+  void DrawMenuPageLocked(TextMenu* text_menu);
 
   // Displays the localized wipe data menu.
   size_t ShowPromptWipeDataMenu(const std::vector<std::string>& backup_headers,
@@ -486,6 +511,7 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   std::unique_ptr<GRSurface> back_icon_sel_;
   std::unique_ptr<GRSurface> fastbootd_logo_;
   std::array<recovery_ui::ui::Rect, 5> home_card_bounds_{};
+  recovery_ui::ui::MenuPageLayout menu_page_layout_{};
 
   // current_icon_ points to one of the frames in intro_frames_ or loop_frames_, indexed by
   // current_frame_, or error_icon_.

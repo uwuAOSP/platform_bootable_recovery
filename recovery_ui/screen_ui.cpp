@@ -55,6 +55,7 @@
 #include "recovery_ui/font.h"
 #include "recovery_ui/ui.h"
 #include "recovery_ui/ui/home_page.h"
+#include "recovery_ui/ui/warning_page.h"
 
 enum DirectRenderManager {
     DRM_INNER,
@@ -846,6 +847,39 @@ void ScreenRecoveryUI::DrawHomePageLocked(int selection) {
                                   margin_height_, selection, &home_card_bounds_);
 }
 
+void ScreenRecoveryUI::DrawMenuPageLocked(TextMenu* text_menu) {
+  std::vector<std::string> items;
+  items.reserve(text_menu->ItemsCount());
+  for (size_t i = 0; i < text_menu->ItemsCount(); ++i) {
+    items.push_back(text_menu->TextItem(i));
+  }
+
+  recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+  if (recovery_ui::ui::WarningPage::ShouldUseWarningPage(text_menu->text_headers(), items)) {
+    recovery_ui::ui::WarningPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                       margin_height_, text_menu->text_headers(), items,
+                                       text_menu->selection(), !text_menu->IsMain(),
+                                       &menu_page_layout_);
+    text_menu->SetMaxDisplayItems(items.size());
+    return;
+  }
+
+  const size_t prev_start = text_menu->MenuStart();
+  recovery_ui::ui::MenuPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                  margin_height_, text_menu->text_headers(), items, prev_start,
+                                  text_menu->selection(), !text_menu->IsMain(),
+                                  &menu_page_layout_);
+  if (menu_page_layout_.max_visible_items > 0) {
+    text_menu->SetMaxDisplayItems(menu_page_layout_.max_visible_items);
+    if (text_menu->MenuStart() != prev_start) {
+      recovery_ui::ui::MenuPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                      margin_height_, text_menu->text_headers(), items,
+                                      text_menu->MenuStart(), text_menu->selection(),
+                                      !text_menu->IsMain(), &menu_page_layout_);
+    }
+  }
+}
+
 int ScreenRecoveryUI::ScreenWidth() const {
   return gr_fb_width();
 }
@@ -957,6 +991,11 @@ void ScreenRecoveryUI::draw_screen_locked() {
   if (menu_ && menu_->IsMain() && menu_->ItemsCount() == recovery_ui::ui::HomePage::kCardCount &&
       !fastbootd_logo_enabled_) {
     DrawHomePageLocked(menu_->selection());
+    return;
+  }
+
+  if (menu_ && menu_->AsTextMenu() != nullptr && !fastbootd_logo_enabled_) {
+    DrawMenuPageLocked(menu_->AsTextMenu());
     return;
   }
 
@@ -1689,6 +1728,23 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
       return Device::kNoAction;
     }
 
+    if (menu_->AsTextMenu() != nullptr && !fastbootd_logo_enabled_) {
+      if (!menu_->IsMain() && menu_page_layout_.back_bounds.Contains(point.x(), point.y())) {
+        return Device::kGoBack;
+      }
+      for (const auto& hit : menu_page_layout_.items) {
+        if (hit.bounds.Contains(point.x(), point.y())) {
+          int old_sel = menu_->selection();
+          new_sel = menu_->Select(hit.index);
+          if (new_sel != -1 && new_sel != old_sel) {
+            update_screen_locked();
+          }
+          return new_sel;
+        }
+      }
+      return Device::kNoAction;
+    }
+
     if (!menu_->IsMain()) {
       // Back arrow hitbox
       const static int logo_width = gr_get_width(lineage_logo_.get());
@@ -1873,10 +1929,7 @@ size_t ScreenRecoveryUI::ShowPromptWipeDataMenu(const std::vector<std::string>& 
 size_t ScreenRecoveryUI::ShowPromptWipeDataConfirmationMenu(
     const std::vector<std::string>& backup_headers, const std::vector<std::string>& backup_items,
     const std::function<int(int, bool)>& key_handler) {
-  auto confirmation_menu =
-      CreateMenu(wipe_data_confirmation_text_.get(),
-                 { cancel_wipe_data_text_.get(), factory_data_reset_text_.get() }, backup_headers,
-                 backup_items, 0);
+  auto confirmation_menu = CreateMenu(backup_headers, backup_items, 0);
   if (confirmation_menu == nullptr) {
     return 0;
   }
