@@ -31,17 +31,24 @@ typedef std::pair<std::string, Device::BuiltinAction> menu_action_t;
 
 static std::vector<std::string> g_main_header{};
 static std::vector<menu_action_t> g_main_actions{
-  { "Reboot system now", Device::REBOOT },
-  { "Apply update", Device::APPLY_UPDATE },
-  { "Factory reset", Device::MENU_WIPE },
-  { "Advanced", Device::MENU_ADVANCED },
+  { "Install or update", Device::APPLY_UPDATE },
+  { "Terminal", Device::MENU_ADVANCED },
+  { "Settings", Device::MENU_ADVANCED },
+  { "Power", Device::MENU_POWER },
+  { "Reset", Device::MENU_WIPE },
+};
+
+static std::vector<std::string> g_power_header{ "Reboot to..." };
+static std::vector<menu_action_t> g_power_actions{
+  { "System", Device::REBOOT },
+  { "FastbootD", Device::ENTER_FASTBOOT },
+  { "Bootloader", Device::REBOOT_BOOTLOADER },
+  { "Recovery", Device::REBOOT_RECOVERY },
+  { "Power off", Device::SHUTDOWN },
 };
 
 static std::vector<std::string> g_advanced_header{ "Advanced options" };
 static std::vector<menu_action_t> g_advanced_actions{
-  { "Enter fastboot", Device::ENTER_FASTBOOT },
-  { "Reboot to bootloader", Device::REBOOT_BOOTLOADER },
-  { "Reboot to recovery", Device::REBOOT_RECOVERY },
   { "Mount/unmount system", Device::MOUNT_SYSTEM },
   { "View recovery logs", Device::VIEW_RECOVERY_LOGS },
   { "Enable ADB", Device::ENABLE_ADB },
@@ -49,12 +56,11 @@ static std::vector<menu_action_t> g_advanced_actions{
   { "Run locale test", Device::RUN_LOCALE_TEST },
   { "Run font and icon test", Device::RUN_FONT_TEST },
   { "Enter rescue", Device::ENTER_RESCUE },
-  { "Power off", Device::SHUTDOWN },
 };
 
-static std::vector<std::string> g_wipe_header{ "Factory reset" };
+static std::vector<std::string> g_wipe_header{ "Reset" };
 static std::vector<menu_action_t> g_wipe_actions{
-  { "Format data/factory reset", Device::WIPE_DATA },
+  { "Factory reset", Device::WIPE_DATA },
   { "Format cache partition", Device::WIPE_CACHE },
   { "Format system partition", Device::WIPE_SYSTEM },
 };
@@ -95,6 +101,7 @@ static void RemoveMenuItemForAction(std::vector<menu_action_t>& menu, Device::Bu
 void Device::RemoveMenuItemForAction(Device::BuiltinAction action) {
   ::RemoveMenuItemForAction(g_wipe_actions, action);
   ::RemoveMenuItemForAction(g_advanced_actions, action);
+  ::RemoveMenuItemForAction(g_power_actions, action);
 }
 
 const std::vector<std::string>& Device::GetMenuItems() {
@@ -106,6 +113,8 @@ const std::vector<std::string>& Device::GetMenuHeaders() {
       return g_wipe_header;
   if (current_menu_ == &g_advanced_actions)
       return g_advanced_header;
+  if (current_menu_ == &g_power_actions)
+      return g_power_header;
   return g_main_header;
 }
 
@@ -119,6 +128,9 @@ Device::BuiltinAction Device::InvokeMenuItem(size_t menu_position) {
         break;
       case Device::BuiltinAction::MENU_ADVANCED:
         current_menu_ = &g_advanced_actions;
+        break;
+      case Device::BuiltinAction::MENU_POWER:
+        current_menu_ = &g_power_actions;
         break;
       default:
         break;

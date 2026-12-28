@@ -1,0 +1,25 @@
+/*
+ * SPDX-FileCopyrightText: The uwuAOSP Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#pragma once
+
+#include <array>
+
+#include "recovery_ui/ui/canvas.h"
+#include "recovery_ui/ui/theme.h"
+
+namespace recovery_ui::ui {
+
+class HomePage {
+ public:
+  static constexpr size_t kCardCount = 5;
+
+  // Draws the redesigned Home screen and outputs hit-test bounds for each card:
+  // [0]=Install or update, [1]=Terminal, [2]=Settings, [3]=Power, [4]=Reset.
+  static void Draw(Canvas& canvas, const Theme& theme, int margin_x, int margin_y, int selection,
+                   std::array<Rect, kCardCount>* out_card_bounds);
+};
+
+}  // namespace recovery_ui::ui

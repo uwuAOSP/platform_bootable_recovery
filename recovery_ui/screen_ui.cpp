@@ -54,6 +54,7 @@
 #include "recovery_ui/device.h"
 #include "recovery_ui/font.h"
 #include "recovery_ui/ui.h"
+#include "recovery_ui/ui/home_page.h"
 
 enum DirectRenderManager {
     DRM_INNER,
@@ -839,6 +840,12 @@ void ScreenRecoveryUI::CheckFontsAndIcons() {
   }
 }
 
+void ScreenRecoveryUI::DrawHomePageLocked(int selection) {
+  recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+  recovery_ui::ui::HomePage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                  margin_height_, selection, &home_card_bounds_);
+}
+
 int ScreenRecoveryUI::ScreenWidth() const {
   return gr_fb_width();
 }
@@ -944,6 +951,12 @@ void ScreenRecoveryUI::draw_screen_locked() {
   if (!show_text) {
     draw_background_locked();
     draw_foreground_locked();
+    return;
+  }
+
+  if (menu_ && menu_->IsMain() && menu_->ItemsCount() == recovery_ui::ui::HomePage::kCardCount &&
+      !fastbootd_logo_enabled_) {
+    DrawHomePageLocked(menu_->selection());
     return;
   }
 
@@ -1657,6 +1670,25 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
   int new_sel = Device::kNoAction;
   std::lock_guard<std::mutex> lg(updateMutex);
   if (menu_) {
+    if (menu_->IsMain() && menu_->ItemsCount() == recovery_ui::ui::HomePage::kCardCount &&
+        !fastbootd_logo_enabled_) {
+      LOG(INFO) << "Home touch: point=(" << point.x() << "," << point.y()
+                << ") screen=" << ScreenWidth() << "x" << ScreenHeight()
+                << " rot=" << static_cast<int>(gr_touch_rotation());
+      for (size_t i = 0; i < home_card_bounds_.size(); ++i) {
+        if (home_card_bounds_[i].Contains(point.x(), point.y())) {
+          LOG(INFO) << "Home touch hit card " << i;
+          int old_sel = menu_->selection();
+          new_sel = menu_->Select(static_cast<int>(i));
+          if (new_sel != -1 && new_sel != old_sel) {
+            update_screen_locked();
+          }
+          return new_sel;
+        }
+      }
+      return Device::kNoAction;
+    }
+
     if (!menu_->IsMain()) {
       // Back arrow hitbox
       const static int logo_width = gr_get_width(lineage_logo_.get());

@@ -19,6 +19,7 @@
 
 #include <stdio.h>
 
+#include <array>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -26,6 +27,7 @@
 #include <thread>
 #include <vector>
 
+#include "recovery_ui/ui/theme.h"
 #include "ui.h"
 
 // From minui/minui.h.
@@ -333,6 +335,7 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   // the on-device resource files and shows the localized text, for manual inspection.
   void CheckBackgroundTextImages();
   void CheckFontsAndIcons();
+  void DrawHomePageLocked(int selection);
 
   // Displays the localized wipe data menu.
   size_t ShowPromptWipeDataMenu(const std::vector<std::string>& backup_headers,
@@ -482,6 +485,7 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   std::unique_ptr<GRSurface> back_icon_;
   std::unique_ptr<GRSurface> back_icon_sel_;
   std::unique_ptr<GRSurface> fastbootd_logo_;
+  std::array<recovery_ui::ui::Rect, 5> home_card_bounds_{};
 
   // current_icon_ points to one of the frames in intro_frames_ or loop_frames_, indexed by
   // current_frame_, or error_icon_.
