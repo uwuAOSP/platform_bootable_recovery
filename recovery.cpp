@@ -16,16 +16,21 @@
 
 #include "recovery.h"
 
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <getopt.h>
 #include <linux/input.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/klog.h>
 #include <sys/mount.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -39,6 +44,7 @@
 #include <android-base/properties.h>
 #include <android-base/stringprintf.h>
 #include <android-base/strings.h>
+#include <android-base/unique_fd.h>
 #include <cutils/properties.h> /* for property_list */
 #include <fs_mgr/roots.h>
 #include <volume_manager/VolumeManager.h>
@@ -67,9 +73,12 @@ using android::volmgr::VolumeManager;
 using android::volmgr::VolumeInfo;
 
 static constexpr const char* COMMAND_FILE = "/cache/recovery/command";
+static constexpr const char* LAST_INSTALL_FILE = "/cache/recovery/last_install";
 static constexpr const char* LAST_KMSG_FILE = "/cache/recovery/last_kmsg";
 static constexpr const char* LAST_LOG_FILE = "/cache/recovery/last_log";
 static constexpr const char* LOCALE_FILE = "/cache/recovery/last_locale";
+static constexpr const char* PSTORE_DIR = "/sys/fs/pstore";
+static constexpr const char* TEMP_DMESG_FILE = "/tmp/dmesg.log";
 
 static constexpr const char* CACHE_ROOT = "/cache";
 
@@ -344,39 +353,194 @@ static InstallResult prompt_and_wipe_data(Device* device) {
   }
 }
 
-static void choose_recovery_file(Device* device) {
-  std::vector<std::string> entries;
-  if (HasCache()) {
-    for (int i = 0; i < KEEP_LOG_COUNT; i++) {
-      auto add_to_entries = [&](const char* filename) {
-        std::string log_file(filename);
-        if (i > 0) {
-          log_file += "." + std::to_string(i);
-        }
+static bool IsReadableNonEmptyRegularFile(const std::string& path) {
+  struct stat sb {};
+  if (stat(path.c_str(), &sb) != 0) {
+    return false;
+  }
+  return S_ISREG(sb.st_mode) && sb.st_size > 0 && access(path.c_str(), R_OK) == 0;
+}
 
-        if (ensure_path_mounted(log_file) == 0 && access(log_file.c_str(), R_OK) == 0) {
-          entries.push_back(std::move(log_file));
-        }
-      };
-
-      // Add LAST_LOG_FILE + LAST_LOG_FILE.x
-      add_to_entries(LAST_LOG_FILE);
-
-      // Add LAST_KMSG_FILE + LAST_KMSG_FILE.x
-      add_to_entries(LAST_KMSG_FILE);
+static std::string StripKlogPriorityTags(const std::string& raw) {
+  std::string out;
+  out.reserve(raw.size());
+  size_t pos = 0;
+  while (pos < raw.size()) {
+    size_t nl = raw.find('\n', pos);
+    const size_t end = (nl == std::string::npos) ? raw.size() : nl;
+    size_t line_start = pos;
+    if (line_start < end && raw[line_start] == '<') {
+      size_t p = line_start + 1;
+      while (p < end && raw[p] >= '0' && raw[p] <= '9') {
+        ++p;
+      }
+      if (p > line_start + 1 && p < end && raw[p] == '>') {
+        line_start = p + 1;
+      }
     }
-  } else {
-    // If cache partition is not found, view /tmp/recovery.log instead.
-    if (access(Paths::Get().temporary_log_file().c_str(), R_OK) == -1) {
-      return;
-    } else {
-      entries.push_back(Paths::Get().temporary_log_file());
+    out.append(raw, line_start, end - line_start);
+    out.push_back('\n');
+    if (nl == std::string::npos) break;
+    pos = nl + 1;
+  }
+  return out;
+}
+
+static bool DumpKernelLogToFile(const std::string& destination) {
+  int klog_buf_len = klogctl(KLOG_SIZE_BUFFER, nullptr, 0);
+  if (klog_buf_len > 0) {
+    std::string buffer(static_cast<size_t>(klog_buf_len), '\0');
+    int n = klogctl(KLOG_READ_ALL, buffer.data(), klog_buf_len);
+    if (n > 0) {
+      buffer.resize(static_cast<size_t>(n));
+      return android::base::WriteStringToFile(StripKlogPriorityTags(buffer), destination);
     }
   }
 
-  entries.push_back("Back");
+  // Fallback to non-blocking /dev/kmsg read if klogctl is unavailable.
+  android::base::unique_fd fd(open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC));
+  if (fd < 0) {
+    return false;
+  }
+  std::string out;
+  char rec[4096];
+  constexpr size_t kMaxBytes = 2 * 1024 * 1024;
+  for (int i = 0; i < 16384 && out.size() < kMaxBytes; ++i) {
+    ssize_t r = read(fd.get(), rec, sizeof(rec) - 1);
+    if (r <= 0) {
+      if (r < 0 && errno == EPIPE) {
+        continue;  // Ring buffer overrun; keep reading newer records.
+      }
+      break;
+    }
+    rec[r] = '\0';
+    const char* semi = strchr(rec, ';');
+    if (semi != nullptr) {
+      unsigned long long usec = 0;
+      const char* comma1 = strchr(rec, ',');
+      const char* comma2 = (comma1 != nullptr) ? strchr(comma1 + 1, ',') : nullptr;
+      if (comma2 != nullptr) {
+        usec = strtoull(comma2 + 1, nullptr, 10);
+      }
+      out += android::base::StringPrintf("[%5llu.%06llu] %s", usec / 1000000ULL,
+                                         usec % 1000000ULL, semi + 1);
+    } else {
+      out.append(rec, static_cast<size_t>(r));
+    }
+    if (!out.empty() && out.back() != '\n') {
+      out.push_back('\n');
+    }
+  }
+  return !out.empty() && android::base::WriteStringToFile(out, destination);
+}
 
-  std::vector<std::string> headers{ "Select file to view" };
+static std::vector<std::string> CollectPstoreFileNames() {
+  auto scan = []() {
+    std::vector<std::string> names;
+    std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(PSTORE_DIR), closedir);
+    if (!dir) return names;
+    while (dirent* de = readdir(dir.get())) {
+      if (de->d_name[0] == '.') continue;
+      std::string full = std::string(PSTORE_DIR) + "/" + de->d_name;
+      if (IsReadableNonEmptyRegularFile(full)) {
+        names.emplace_back(de->d_name);
+      }
+    }
+    return names;
+  };
+
+  std::vector<std::string> names = scan();
+  if (names.empty()) {
+    if (mount("pstore", PSTORE_DIR, "pstore", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC,
+              nullptr) == 0) {
+      names = scan();
+    }
+  }
+
+  auto priority = [](const std::string& n) -> int {
+    if (android::base::StartsWith(n, "console-ramoops")) return 0;
+    if (android::base::StartsWith(n, "dmesg-ramoops")) return 1;
+    if (android::base::StartsWith(n, "pmsg-ramoops")) return 2;
+    return 3;
+  };
+  std::sort(names.begin(), names.end(), [&](const std::string& a, const std::string& b) {
+    const int pa = priority(a);
+    const int pb = priority(b);
+    if (pa != pb) return pa < pb;
+    return a < b;
+  });
+  return names;
+}
+
+static void choose_recovery_file(Device* device) {
+  struct LogSource {
+    std::string label;
+    std::string path;
+    bool is_live_dmesg = false;
+  };
+
+  std::vector<LogSource> sources;
+
+  // 1. Live recovery log (always preferred on both A/B and legacy devices).
+  const std::string temp_log = Paths::Get().temporary_log_file();
+  if (access(temp_log.c_str(), R_OK) == 0) {
+    sources.push_back({ "Recovery log", temp_log, false });
+  }
+
+  // 2. Live kernel ring buffer (dmesg / kmsg), dumped fresh on open.
+  sources.push_back({ "Kernel log (dmesg)", TEMP_DMESG_FILE, true });
+
+  // 3. Current session install status log, if present.
+  const std::string temp_install = Paths::Get().temporary_install_file();
+  if (IsReadableNonEmptyRegularFile(temp_install)) {
+    sources.push_back({ "Last install log", temp_install, false });
+  }
+
+  // 4. Persistent crash / previous-boot logs from pstore (ramoops).
+  for (const auto& name : CollectPstoreFileNames()) {
+    sources.push_back({ "pstore: " + name, std::string(PSTORE_DIR) + "/" + name, false });
+  }
+
+  // 5. Legacy /proc/last_kmsg if exposed by the kernel.
+  if (access("/proc/last_kmsg", R_OK) == 0) {
+    sources.push_back({ "Last kernel log (last_kmsg)", "/proc/last_kmsg", false });
+  }
+
+  // 6. Historical logs persisted on /cache/recovery (when /cache exists).
+  if (HasCache()) {
+    if (ensure_path_mounted(LAST_INSTALL_FILE) == 0 &&
+        IsReadableNonEmptyRegularFile(LAST_INSTALL_FILE)) {
+      sources.push_back({ "Last install log (cache)", LAST_INSTALL_FILE, false });
+    }
+    for (int i = 0; i < KEEP_LOG_COUNT; i++) {
+      auto add_cache_log = [&](const char* base_path, const char* base_label) {
+        std::string log_file(base_path);
+        std::string label(base_label);
+        if (i > 0) {
+          log_file += "." + std::to_string(i);
+          label += " (" + std::to_string(i) + ")";
+        }
+        if (ensure_path_mounted(log_file) == 0 && access(log_file.c_str(), R_OK) == 0) {
+          sources.push_back({ std::move(label), std::move(log_file), false });
+        }
+      };
+
+      add_cache_log(LAST_LOG_FILE, "Last recovery log");
+      add_cache_log(LAST_KMSG_FILE, "Last kernel log");
+    }
+  }
+
+  if (sources.empty()) {
+    return;
+  }
+
+  std::vector<std::string> entries;
+  entries.reserve(sources.size());
+  for (const auto& src : sources) {
+    entries.push_back(src.label);
+  }
+
+  std::vector<std::string> headers{ "Recovery logs" };
 
   size_t chosen_item = 0;
   while (true) {
@@ -389,11 +553,18 @@ static void choose_recovery_file(Device* device) {
       break;
     }
     if (chosen_item == Device::kGoHome || chosen_item == Device::kGoBack ||
-        chosen_item == entries.size() - 1) {
+        chosen_item >= sources.size()) {
       break;
     }
 
-    device->GetUI()->ShowFile(entries[chosen_item]);
+    const LogSource& selected = sources[chosen_item];
+    if (selected.is_live_dmesg) {
+      if (!DumpKernelLogToFile(selected.path)) {
+        device->GetUI()->Print("  Unable to read kernel log.\n");
+        continue;
+      }
+    }
+    device->GetUI()->ShowFile(selected.path);
   }
 }
 
@@ -649,13 +820,25 @@ change_menu:
         choose_recovery_file(device);
         break;
 
-      case Device::ENABLE_ADB:
-        android::base::SetProperty("ro.adb.secure.recovery", "0");
-        android::base::SetProperty("ctl.restart", "adbd");
-        device->RemoveMenuItemForAction(Device::ENABLE_ADB);
-        device->GoHome();
-        ui->Print("Enabled ADB.\n");
+      case Device::ENABLE_ADB: {
+        static bool adb_enabled = false;
+        const bool system_mounted = (access("/mnt/system/system", F_OK) == 0 ||
+                                     access("/mnt/system/build.prop", F_OK) == 0);
+        if (!adb_enabled) {
+          android::base::SetProperty("ro.adb.secure.recovery", "0");
+          android::base::SetProperty("sys.usb.config", "adb");
+          android::base::SetProperty("ctl.restart", "adbd");
+          adb_enabled = true;
+          ui->Print("Enabled ADB.\n");
+        } else {
+          android::base::SetProperty("sys.usb.config", "none");
+          android::base::SetProperty("ctl.stop", "adbd");
+          adb_enabled = false;
+          ui->Print("Disabled ADB.\n");
+        }
+        ui->SetMenuToggleState(system_mounted, adb_enabled, true);
         break;
+      }
 
       case Device::RUN_GRAPHICS_TEST:
         run_graphics_test(ui);
@@ -681,6 +864,7 @@ change_menu:
 
       case Device::MOUNT_SYSTEM: {
         static bool mounted = false;
+        const bool adb_enabled = (android::base::GetProperty("sys.usb.config", "") == "adb");
         if (!mounted) {
           // For Virtual A/B, set up the snapshot devices (if exist).
           if (!logical_partitions_mapped() && !CreateSnapshotPartitions()) {
@@ -697,6 +881,7 @@ change_menu:
             mounted = false;
           }
         }
+        ui->SetMenuToggleState(mounted, adb_enabled, true);
         break;
       }
 

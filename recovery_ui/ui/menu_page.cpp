@@ -53,6 +53,9 @@ std::optional<OptionalIcon> MatchKnownIcon(std::string_view label, const Theme& 
   if (label == "Recovery" || ContainsCaseInsensitive(label, "Reboot to recovery")) {
     return OptionalIcon{text::Icon::kRefresh, theme.text_primary};
   }
+  if (label == "Rescue" || ContainsCaseInsensitive(label, "Enter rescue")) {
+    return OptionalIcon{text::Icon::kSettings, theme.primary};
+  }
   if (ContainsCaseInsensitive(label, "Power off")) {
     return OptionalIcon{text::Icon::kPower, theme.text_primary};
   }
@@ -209,12 +212,80 @@ void DrawPreferenceCard(Canvas& canvas, const Theme& theme, Rect bounds, CornerR
   DrawChevronBadge(canvas, theme, badge_cx, bounds.y + bounds.h / 2, badge_d);
 }
 
+struct SwitchItemSpec {
+  text::Icon icon;
+  Color container_color;
+  Color icon_color;
+  float progress = 0.0f;
+};
+
+std::optional<SwitchItemSpec> MatchSwitchItem(std::string_view label,
+                                              const MenuToggleState* toggle_state) {
+  if (label == "Mount system" || label == "Mount/unmount system") {
+    return SwitchItemSpec{
+        .icon = text::Icon::kStorage,
+        .container_color = Color{0x28, 0x3B, 0x4A, 0xFF},  // secondaryContainer
+        .icon_color = Color{0xC2, 0xE7, 0xFF, 0xFF},       // onSecondaryContainer
+        .progress = toggle_state ? toggle_state->system_mounted : 0.0f,
+    };
+  }
+  if (label == "Enable ADB" || label == "ADB") {
+    return SwitchItemSpec{
+        .icon = text::Icon::kAndroid,
+        .container_color = Color{0x22, 0x35, 0x52, 0xFF},  // primaryContainer
+        .icon_color = Color{0xD3, 0xE3, 0xFD, 0xFF},       // onPrimaryContainer
+        .progress = toggle_state ? toggle_state->adb_enabled : 0.0f,
+    };
+  }
+  return std::nullopt;
+}
+
+std::string_view SectionHeaderForItem(std::string_view menu_title, std::string_view label) {
+  if (menu_title == "Advanced options") {
+    if (label == "Mount system" || label == "Mount/unmount system" ||
+        label == "Enable ADB" || label == "ADB") {
+      return "System & debugging";
+    }
+    if (ContainsCaseInsensitive(label, "test")) {
+      return "Diagnostics";
+    }
+  }
+  return {};
+}
+
+void DrawSwitchPreferenceCard(Canvas& canvas, const Theme& theme, Rect bounds, CornerRadii radii,
+                              const SwitchItemSpec& spec, std::string_view label, bool focused) {
+  canvas.FillRoundedRect(bounds, radii, focused ? theme.surface_elevated : theme.surface);
+  if (focused) {
+    canvas.StrokeRoundedRect(bounds, radii, canvas.Dp(2), theme.focus_ring);
+  }
+
+  const int pad_x = canvas.Dp(16);
+  const int badge_d = canvas.Dp(40);
+  const Rect badge_box{bounds.x + pad_x, bounds.y + (bounds.h - badge_d) / 2, badge_d, badge_d};
+  DrawTonalIconBadge(canvas, badge_box, spec.container_color, spec.icon, spec.icon_color);
+
+  const int switch_right = bounds.Right() - pad_x;
+  const int switch_w = canvas.Dp(52);
+  const int text_x = badge_box.Right() + canvas.Dp(14);
+  const int max_text_w = (switch_right - switch_w) - text_x - canvas.Dp(12);
+
+  const int label_px = canvas.Dp(15);
+  const std::string fitted = EllipsizeText(canvas, label, max_text_w, label_px,
+                                           text::Typeface::kGoogleSansFlex, text::Weight::kRegular);
+  canvas.DrawTextCenteredY(fitted, text_x, bounds.y, bounds.h, label_px,
+                           text::Typeface::kGoogleSansFlex, text::Weight::kRegular,
+                           theme.text_primary);
+
+  DrawM3Switch(canvas, theme, switch_right, bounds.y + bounds.h / 2, spec.progress);
+}
+
 }  // namespace
 
 void MenuPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int margin_y,
                     const std::vector<std::string>& headers, const std::vector<std::string>& items,
                     size_t first_visible, int selection, bool show_back,
-                    MenuPageLayout* out_layout) {
+                    MenuPageLayout* out_layout, const MenuToggleState* toggle_state) {
   if (out_layout) {
     out_layout->back_bounds = Rect{};
     out_layout->items.clear();
@@ -228,7 +299,7 @@ void MenuPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int margin
                            out_layout ? &out_layout->back_bounds : nullptr);
   const int bottom_limit = canvas.Height() - std::max(margin_y, canvas.Dp(24));
 
-  const int pad_x = std::max(margin_x, canvas.Dp(20));
+  const int pad_x = std::max(margin_x, canvas.Dp(16));
   const int usable_w = canvas.Width() - 2 * pad_x;
 
   // Title & optional subtitle lines from menu headers.
@@ -265,11 +336,17 @@ void MenuPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int margin
     y += canvas.Dp(12);
   }
 
-  // Compute how many items fit above bottom safe margin.
+  // Compute how many items fit above bottom safe margin (aligned with SettingsLib/Spa Expressive).
   const int row_h = canvas.Dp(54);
+  const int switch_row_h = canvas.Dp(64);
   const int danger_h = canvas.Dp(92);
-  const int group_gap = canvas.Dp(3);
+  const int group_gap = canvas.Dp(2);        // SettingsSpace.extraSmall1
   const int isolated_gap = canvas.Dp(14);
+  const int section_gap = canvas.Dp(20);     // SettingsSpace.small3
+  const int section_px = canvas.Dp(14);      // labelLargeEmphasized
+  const int section_h =
+      canvas.TextLineHeight(section_px, text::Typeface::kGoogleSansFlex, text::Weight::kBold);
+  const int section_label_gap = canvas.Dp(8);  // SettingsSpace.extraSmall4
   const int available_h = std::max(0, bottom_limit - y);
   const size_t max_visible =
       available_h >= row_h
@@ -285,17 +362,30 @@ void MenuPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int margin
   const size_t end = std::min(items.size(), first_visible + max_visible);
   const size_t count = end - first_visible;
 
-  // Draw preference cards in M3 Expressive grouped-corner style.
-  const int outer_r = canvas.Dp(18);
-  const int inner_r = canvas.Dp(4);
+  // Draw preference cards in SettingsLib/Spa Expressive grouped-corner style.
+  const int outer_r = canvas.Dp(20);  // SettingsRadius.large2
+  const int inner_r = canvas.Dp(4);   // SettingsRadius.extraSmall2
+  std::string_view active_section;
 
   for (size_t vi = 0; vi < count; ++vi) {
     const size_t idx = first_visible + vi;
+    const auto switch_spec = MatchSwitchItem(items[idx], toggle_state);
+    const std::string_view item_section = SectionHeaderForItem(title, items[idx]);
+    const bool new_section = !item_section.empty() && item_section != active_section;
     const bool danger_hero = IsDangerHeroItem(items[idx]);
     const bool isolated = danger_hero || (items.size() >= 2 && IsIsolatedItem(items[idx]));
-    const int item_h = danger_hero ? danger_h : row_h;
+    const int item_h = danger_hero ? danger_h : (switch_spec.has_value() ? switch_row_h : row_h);
 
-    if (vi > 0) {
+    if (new_section) {
+      if (vi > 0) {
+        y += section_gap;
+      }
+      if (y + section_h + section_label_gap + item_h > bottom_limit) break;
+      canvas.DrawText(item_section, pad_x + canvas.Dp(8), y, section_px,
+                      text::Typeface::kGoogleSansFlex, text::Weight::kBold, theme.primary);
+      y += section_h + section_label_gap;
+      active_section = item_section;
+    } else if (vi > 0) {
       const bool prev_isolated =
           IsDangerHeroItem(items[idx - 1]) || (items.size() >= 2 && IsIsolatedItem(items[idx - 1]));
       y += (isolated || prev_isolated) ? isolated_gap : group_gap;
@@ -307,17 +397,25 @@ void MenuPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int margin
     if (danger_hero) {
       DrawDangerHeroCard(canvas, theme, card_rect, items[idx], static_cast<int>(idx) == selection);
     } else {
+      const std::string_view next_section =
+          (vi + 1 < count) ? SectionHeaderForItem(title, items[idx + 1]) : std::string_view{};
       const bool first_in_group =
-          isolated || vi == 0 ||
+          isolated || vi == 0 || new_section ||
           (items.size() >= 2 && IsIsolatedItem(items[idx - 1]));
       const bool last_in_group =
           isolated || (vi + 1 == count) ||
+          (!next_section.empty() && next_section != item_section) ||
           (y + item_h + group_gap + row_h > bottom_limit) ||
           (idx + 1 < items.size() && items.size() >= 2 && IsIsolatedItem(items[idx + 1]));
       const CornerRadii radii =
           CornerRadii::Grouped(first_in_group, last_in_group, outer_r, inner_r);
-      DrawPreferenceCard(canvas, theme, card_rect, radii, MatchKnownIcon(items[idx], theme),
-                         items[idx], static_cast<int>(idx) == selection);
+      if (switch_spec.has_value()) {
+        DrawSwitchPreferenceCard(canvas, theme, card_rect, radii, *switch_spec, items[idx],
+                                 static_cast<int>(idx) == selection);
+      } else {
+        DrawPreferenceCard(canvas, theme, card_rect, radii, MatchKnownIcon(items[idx], theme),
+                           items[idx], static_cast<int>(idx) == selection);
+      }
     }
 
     if (out_layout) {

@@ -85,6 +85,7 @@ SVG_SYMBOLS = [
     ("FolderZip", "folder_zip"),
     ("Folder", "folder"),
     ("Schedule", "schedule"),
+    ("Description", "description"),
 ]
 
 

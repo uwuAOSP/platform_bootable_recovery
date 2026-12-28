@@ -167,6 +167,10 @@ class RecoveryUI {
   virtual void SetBackground(Icon icon) = 0;
   virtual void SetSystemUpdateText(bool security_update) = 0;
 
+  // Updates toggle switch states shown in Advanced options (optionally animating on next draw).
+  virtual void SetMenuToggleState(bool /*system_mounted*/, bool /*adb_enabled*/,
+                                  bool /*animate*/ = true) {}
+
   // --- progress indicator ---
   virtual void SetProgressType(ProgressType determinate) = 0;
 

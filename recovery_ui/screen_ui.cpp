@@ -1082,15 +1082,30 @@ void ScreenRecoveryUI::DrawMenuPageLocked(TextMenu* text_menu) {
   recovery_ui::ui::MenuPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
                                   margin_height_, text_menu->text_headers(), items, prev_start,
                                   text_menu->selection(), !text_menu->IsMain(),
-                                  &menu_page_layout_);
+                                  &menu_page_layout_, &menu_toggle_state_);
   if (menu_page_layout_.max_visible_items > 0) {
     text_menu->SetMaxDisplayItems(menu_page_layout_.max_visible_items);
     if (text_menu->MenuStart() != prev_start) {
       recovery_ui::ui::MenuPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
                                       margin_height_, text_menu->text_headers(), items,
                                       text_menu->MenuStart(), text_menu->selection(),
-                                      !text_menu->IsMain(), &menu_page_layout_);
+                                      !text_menu->IsMain(), &menu_page_layout_,
+                                      &menu_toggle_state_);
     }
+  }
+}
+
+void ScreenRecoveryUI::SetMenuToggleState(bool system_mounted, bool adb_enabled, bool animate) {
+  std::lock_guard<std::mutex> lg(updateMutex);
+  menu_toggle_target_.system_mounted = system_mounted ? 1.0f : 0.0f;
+  menu_toggle_target_.adb_enabled = adb_enabled ? 1.0f : 0.0f;
+  if (animate) {
+    menu_toggle_anim_pending_ = true;
+    last_page_frame_.reset();
+    next_transition_pop_ = false;
+  } else {
+    menu_toggle_state_ = menu_toggle_target_;
+    menu_toggle_anim_pending_ = false;
   }
 }
 
@@ -2158,14 +2173,16 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
       for (size_t i = 0; i < home_card_bounds_.size(); ++i) {
         if (home_card_bounds_[i].Contains(point.x(), point.y())) {
           LOG(INFO) << "Home touch hit card " << i;
-          recovery_ui::ui::Haptics::Perform(i == 4 ? recovery_ui::ui::HapticEffect::kHeavyClick
+          recovery_ui::ui::Haptics::Perform(i == 5 ? recovery_ui::ui::HapticEffect::kHeavyClick
                                                    : recovery_ui::ui::HapticEffect::kClick);
           int old_sel = menu_->selection();
           new_sel = menu_->Select(static_cast<int>(i));
           draw_screen_locked();
           if (auto base = gr_capture_frame()) {
             const float scale = static_cast<float>(std::min(ScreenWidth(), ScreenHeight())) / 380.0f;
-            const int card_r = static_cast<int>(std::lround(24.0f * scale));
+            const int card_r = (i >= 1 && i <= 3)
+                                   ? (home_card_bounds_[i].h / 2)
+                                   : static_cast<int>(std::lround(24.0f * scale));
             recovery_ui::ui::PageTransition::PlayRipple(base.get(), home_card_bounds_[i], card_r,
                                                         point.x(), point.y(), scale);
           } else if (new_sel != -1 && new_sel != old_sel) {
@@ -2278,12 +2295,30 @@ size_t ScreenRecoveryUI::ShowMenu(std::unique_ptr<Menu>&& menu, bool menu_only,
 
   CHECK(menu != nullptr);
 
-  // Starts and displays the menu with M3 page transition if we have a previous frame.
+  // Starts and displays the menu with M3 page transition (or in-place switch animation).
   {
     std::lock_guard<std::mutex> lg(updateMutex);
     menu_ = std::move(menu);
     const bool is_main = menu_->IsMain();
-    if (last_page_frame_ && show_text) {
+    if (menu_toggle_anim_pending_ && show_text) {
+      menu_toggle_anim_pending_ = false;
+      const auto from = menu_toggle_state_;
+      const auto to = menu_toggle_target_;
+      constexpr int kSteps = 12;
+      for (int step = 1; step <= kSteps; ++step) {
+        const float u = static_cast<float>(step) / static_cast<float>(kSteps);
+        // Smooth M3 ease-out cubic for crisp switch slide.
+        const float ease = 1.0f - (1.0f - u) * (1.0f - u) * (1.0f - u);
+        menu_toggle_state_.system_mounted =
+            from.system_mounted + (to.system_mounted - from.system_mounted) * ease;
+        menu_toggle_state_.adb_enabled =
+            from.adb_enabled + (to.adb_enabled - from.adb_enabled) * ease;
+        draw_screen_locked();
+        gr_flip();
+        usleep(14000);
+      }
+      menu_toggle_state_ = to;
+    } else if (last_page_frame_ && show_text) {
       draw_screen_locked();
       auto to_frame = gr_capture_frame();
       if (to_frame) {

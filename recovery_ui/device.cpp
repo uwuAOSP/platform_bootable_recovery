@@ -33,6 +33,7 @@ static std::vector<std::string> g_main_header{};
 static std::vector<menu_action_t> g_main_actions{
   { "Install or update", Device::APPLY_UPDATE },
   { "Terminal", Device::OPEN_TERMINAL },
+  { "Logs", Device::VIEW_RECOVERY_LOGS },
   { "Settings", Device::MENU_ADVANCED },
   { "Power", Device::MENU_POWER },
   { "Reset", Device::MENU_WIPE },
@@ -44,18 +45,17 @@ static std::vector<menu_action_t> g_power_actions{
   { "FastbootD", Device::ENTER_FASTBOOT },
   { "Bootloader", Device::REBOOT_BOOTLOADER },
   { "Recovery", Device::REBOOT_RECOVERY },
+  { "Rescue", Device::ENTER_RESCUE },
   { "Power off", Device::SHUTDOWN },
 };
 
 static std::vector<std::string> g_advanced_header{ "Advanced options" };
 static std::vector<menu_action_t> g_advanced_actions{
-  { "Mount/unmount system", Device::MOUNT_SYSTEM },
-  { "View recovery logs", Device::VIEW_RECOVERY_LOGS },
+  { "Mount system", Device::MOUNT_SYSTEM },
   { "Enable ADB", Device::ENABLE_ADB },
   { "Run graphics test", Device::RUN_GRAPHICS_TEST },
   { "Run locale test", Device::RUN_LOCALE_TEST },
   { "Run font and icon test", Device::RUN_FONT_TEST },
-  { "Enter rescue", Device::ENTER_RESCUE },
 };
 
 static std::vector<std::string> g_wipe_header{ "Reset" };

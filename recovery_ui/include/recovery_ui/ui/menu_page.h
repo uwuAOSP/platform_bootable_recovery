@@ -25,13 +25,18 @@ struct MenuPageLayout {
   size_t max_visible_items = 0;
 };
 
+struct MenuToggleState {
+  float system_mounted = 0.0f;  // 0.0 = off, 1.0 = on
+  float adb_enabled = 0.0f;     // 0.0 = off, 1.0 = on
+};
+
 class MenuPage {
  public:
   // Draws a Material 3 Expressive grouped-preference menu screen.
   static void Draw(Canvas& canvas, const Theme& theme, int margin_x, int margin_y,
                    const std::vector<std::string>& headers, const std::vector<std::string>& items,
                    size_t first_visible, int selection, bool show_back,
-                   MenuPageLayout* out_layout);
+                   MenuPageLayout* out_layout, const MenuToggleState* toggle_state = nullptr);
 };
 
 }  // namespace recovery_ui::ui

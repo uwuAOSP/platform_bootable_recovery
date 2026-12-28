@@ -326,6 +326,8 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   // overall recovery state ("background image")
   void SetBackground(Icon icon) override;
   void SetSystemUpdateText(bool security_update) override;
+  void SetMenuToggleState(bool system_mounted, bool adb_enabled,
+                          bool animate = true) override;
 
   // progress indicator
   void SetProgressType(ProgressType type) override;
@@ -512,8 +514,11 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   std::unique_ptr<GRSurface> back_icon_;
   std::unique_ptr<GRSurface> back_icon_sel_;
   std::unique_ptr<GRSurface> fastbootd_logo_;
-  std::array<recovery_ui::ui::Rect, 5> home_card_bounds_{};
+  std::array<recovery_ui::ui::Rect, 6> home_card_bounds_{};
   recovery_ui::ui::MenuPageLayout menu_page_layout_{};
+  recovery_ui::ui::MenuToggleState menu_toggle_state_{};
+  recovery_ui::ui::MenuToggleState menu_toggle_target_{};
+  bool menu_toggle_anim_pending_ = false;
 
   // current_icon_ points to one of the frames in intro_frames_ or loop_frames_, indexed by
   // current_frame_, or error_icon_.

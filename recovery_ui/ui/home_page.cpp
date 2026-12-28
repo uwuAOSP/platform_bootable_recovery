@@ -47,7 +47,10 @@ void HomePage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int margin
 
   const Rect install_rect{pad_x, y, usable_w, hero_h};
   const int row2_y = install_rect.Bottom() + gap;
-  const Rect terminal_rect{pad_x, row2_y, usable_w - pill_h - gap, pill_h};
+  const int pill_w = (usable_w - pill_h - 2 * gap) / 2;
+  const int logs_w = usable_w - pill_h - 2 * gap - pill_w;
+  const Rect terminal_rect{pad_x, row2_y, pill_w, pill_h};
+  const Rect logs_rect{terminal_rect.Right() + gap, row2_y, logs_w, pill_h};
   const Rect settings_rect{pad_x + usable_w - pill_h, row2_y, pill_h, pill_h};
   const int row3_y = row2_y + pill_h + gap;
   const Rect power_rect{pad_x, row3_y, half_w, tile_h};
@@ -56,21 +59,24 @@ void HomePage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int margin
   if (out_card_bounds) {
     (*out_card_bounds)[0] = install_rect;
     (*out_card_bounds)[1] = terminal_rect;
-    (*out_card_bounds)[2] = settings_rect;
-    (*out_card_bounds)[3] = power_rect;
-    (*out_card_bounds)[4] = reset_rect;
+    (*out_card_bounds)[2] = logs_rect;
+    (*out_card_bounds)[3] = settings_rect;
+    (*out_card_bounds)[4] = power_rect;
+    (*out_card_bounds)[5] = reset_rect;
   }
 
   DrawHeroCard(canvas, theme, install_rect, theme.tile_install, text::Icon::kInstall,
                "Install or update", selection == 0);
   DrawActionPill(canvas, theme, terminal_rect, theme.tile_terminal, text::Icon::kTerminal,
                  "Terminal", selection == 1);
+  DrawActionPill(canvas, theme, logs_rect, theme.tile_terminal, text::Icon::kDescription,
+                 "Logs", selection == 2);
   DrawCircleIconButton(canvas, theme, settings_rect, theme.tile_terminal, text::Icon::kSettings,
-                       selection == 2);
+                       selection == 3);
   DrawTileCard(canvas, theme, power_rect, theme.tile_power, text::Icon::kPower, "Power",
-               selection == 3);
-  DrawTileCard(canvas, theme, reset_rect, theme.tile_reset, text::Icon::kTrash, "Reset",
                selection == 4);
+  DrawTileCard(canvas, theme, reset_rect, theme.tile_reset, text::Icon::kTrash, "Reset",
+               selection == 5);
 }
 
 }  // namespace recovery_ui::ui

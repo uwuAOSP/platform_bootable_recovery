@@ -216,13 +216,13 @@ void DrawLogSection(Canvas& canvas, const Theme& theme, Rect region, const char*
   if (region.h < canvas.Dp(76)) return;
 
   const int pad_x = canvas.Dp(16);
-  const int title_px = canvas.Dp(13);
+  const int title_px = canvas.Dp(14);
   const int title_lh =
       canvas.TextLineHeight(title_px, text::Typeface::kGoogleSansFlex, text::Weight::kBold);
-  canvas.DrawText(title, region.x + pad_x, region.y, title_px, text::Typeface::kGoogleSansFlex,
-                  text::Weight::kBold, kGlifAccentBlue);
+  canvas.DrawText(title, region.x + canvas.Dp(8), region.y, title_px,
+                  text::Typeface::kGoogleSansFlex, text::Weight::kBold, kGlifAccentBlue);
 
-  const int card_y = region.y + title_lh + canvas.Dp(10);
+  const int card_y = region.y + title_lh + canvas.Dp(8);
   const Rect card{region.x, card_y, region.w, std::max(1, region.Bottom() - card_y)};
   canvas.FillRoundedRect(card, CornerRadii::Uniform(canvas.Dp(20)), kGlifLogCard);
 

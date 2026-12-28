@@ -53,6 +53,7 @@ enum class Icon {
   kFolderZip,
   kFolder,
   kSchedule,
+  kDescription,
 };
 
 enum class IconVariant {

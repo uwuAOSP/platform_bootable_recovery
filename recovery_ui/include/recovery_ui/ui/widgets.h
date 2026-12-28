@@ -31,4 +31,12 @@ void DrawGroupedListItem(Canvas& canvas, const Theme& theme, Rect bounds, bool f
                          text::Icon icon, Color icon_color, std::string_view label,
                          bool show_chevron, bool focused);
 
+// Draws a 40dp circular tonal icon badge matching Launcher3 SettingsHomepageIcon.
+void DrawTonalIconBadge(Canvas& canvas, Rect bounds, Color container_color, text::Icon icon,
+                        Color icon_color);
+
+// Draws a Material 3 Expressive Switch (52x32dp track, 24dp thumb with Check/Close glyph).
+// |progress| in [0.0, 1.0] (0.0 = unchecked, 1.0 = checked).
+void DrawM3Switch(Canvas& canvas, const Theme& theme, int right_x, int center_y, float progress);
+
 }  // namespace recovery_ui::ui

@@ -92,6 +92,7 @@ struct Theme {
   Color text_secondary{158, 160, 166, 255};
   Color brand_title_white{255, 255, 255, 255};
   Color brand_accent{141, 227, 253, 255};
+  Color primary{137, 180, 250, 255};  // Material 3 dark colorPrimary (#89B4FA)
   // Matches uwuCLI's uwuAOSP wordmark gradient: #8DE3FD -> #9BC3FB -> #BCDBFD.
   Color brand_gradient_start{141, 227, 253, 255};
   Color brand_gradient_mid{155, 195, 251, 255};
