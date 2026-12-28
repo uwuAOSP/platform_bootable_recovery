@@ -359,6 +359,7 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   // the on-device resource files and shows the localized text, for manual inspection.
   void CheckBackgroundTextImages();
   void CheckFontsAndIcons();
+  void RunTerminal();
   void DrawHomePageLocked(int selection);
   void DrawMenuPageLocked(TextMenu* text_menu);
   void DrawFastbootdPageLocked(TextMenu* text_menu);

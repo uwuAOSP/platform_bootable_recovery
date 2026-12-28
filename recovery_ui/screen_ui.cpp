@@ -26,6 +26,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -56,6 +57,9 @@
 #include "recovery_ui/ui.h"
 #include "recovery_ui/ui/fastbootd_page.h"
 #include "recovery_ui/ui/home_page.h"
+#include "recovery_ui/ui/pty_session.h"
+#include "recovery_ui/ui/terminal_page.h"
+#include "recovery_ui/ui/virtual_keyboard.h"
 #include "recovery_ui/ui/warning_page.h"
 
 enum DirectRenderManager {
@@ -840,6 +844,119 @@ void ScreenRecoveryUI::CheckFontsAndIcons() {
       }
     }
   }
+}
+
+void ScreenRecoveryUI::RunTerminal() {
+  recovery_ui::ui::TerminalBuffer buffer;
+  recovery_ui::ui::VirtualKeyboard keyboard;
+  recovery_ui::ui::TerminalLayout layout{};
+  int scroll_offset = 0;
+
+  auto redraw_terminal = [&]() {
+    std::lock_guard<std::mutex> lg(updateMutex);
+    recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+    recovery_ui::ui::TerminalPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                        margin_height_, buffer, keyboard, scroll_offset, &layout);
+    gr_flip();
+  };
+
+  recovery_ui::ui::TerminalDeviceInfo dev_info;
+  dev_info.device = android::base::GetProperty("ro.product.device", "");
+  if (dev_info.device.empty()) {
+    dev_info.device = android::base::GetProperty("ro.build.product", "unknown");
+  }
+  dev_info.slot = android::base::GetProperty("ro.boot.slot_suffix", "");
+  struct utsname uts {};
+  if (uname(&uts) == 0) {
+    dev_info.arch = uts.machine;
+    dev_info.kernel = uts.release;
+  }
+  const std::string motd = recovery_ui::ui::TerminalPage::BuildWelcomeMotd(dev_info);
+  buffer.Feed(motd.data(), motd.size());
+  redraw_terminal();
+
+  recovery_ui::ui::PtySession pty;
+  if (!pty.Start(&buffer, layout.visible_rows, layout.visible_cols, [&]() {
+        redraw_terminal();
+      })) {
+    buffer.Feed("Failed to start shell PTY.\r\n", 28);
+    redraw_terminal();
+  }
+
+  FlushKeys();
+  while (true) {
+    const InputEvent evt = WaitInputEvent();
+    if (evt.type() == EventType::EXTRA && evt.key() == static_cast<int>(KeyError::INTERRUPTED)) {
+      break;
+    }
+    if (evt.type() == EventType::KEY) {
+      const int key = evt.key();
+      if (key == KEY_ESC || key == KEY_BACK) {
+        break;
+      }
+      if (key == KEY_VOLUMEUP || key == KEY_UP || key == KEY_SCROLLUP) {
+        scroll_offset = std::min(layout.max_scroll, scroll_offset + 3);
+        redraw_terminal();
+      } else if (key == KEY_VOLUMEDOWN || key == KEY_DOWN || key == KEY_SCROLLDOWN) {
+        scroll_offset = std::max(0, scroll_offset - 3);
+        redraw_terminal();
+      } else if (key == KEY_POWER) {
+        break;
+      }
+    } else if (evt.type() == EventType::TOUCH) {
+      Point p = evt.pos();
+      Point point;
+      const auto scaleX = static_cast<double>(p.x()) / ScreenWidth();
+      const auto scaleY = static_cast<double>(p.y()) / ScreenHeight();
+      switch (gr_touch_rotation()) {
+        case GRRotation::NONE:
+          point.x(ScreenWidth() * scaleX);
+          point.y(ScreenHeight() * scaleY);
+          break;
+        case GRRotation::RIGHT:
+          point.x(ScreenWidth() * scaleY);
+          point.y(ScreenHeight() - (ScreenHeight() * scaleX));
+          break;
+        case GRRotation::DOWN:
+          point.x(ScreenWidth() - (ScreenWidth() * scaleX));
+          point.y(ScreenHeight() - (ScreenHeight() * scaleY));
+          break;
+        case GRRotation::LEFT:
+          point.x(ScreenWidth() - (ScreenWidth() * scaleY));
+          point.y(ScreenHeight() * scaleX);
+          break;
+      }
+      point.x(point.x() - gr_overscan_offset_x());
+      point.y(point.y() - gr_overscan_offset_y());
+
+      if (layout.back_bounds.Contains(point.x(), point.y())) {
+        break;
+      }
+      if (!layout.scroll_bottom_bounds.Empty() &&
+          layout.scroll_bottom_bounds.Contains(point.x(), point.y())) {
+        scroll_offset = 0;
+        redraw_terminal();
+        continue;
+      }
+
+      const auto hit = keyboard.HandleTap(point.x(), point.y());
+      if (hit.consumed) {
+        if (!hit.bytes.empty()) {
+          scroll_offset = 0;
+          pty.Write(hit.bytes);
+        }
+        if (hit.needs_redraw) {
+          redraw_terminal();
+        }
+      }
+    }
+    if (!pty.IsRunning()) {
+      break;
+    }
+  }
+
+  pty.Stop();
+  Redraw();
 }
 
 void ScreenRecoveryUI::DrawHomePageLocked(int selection) {

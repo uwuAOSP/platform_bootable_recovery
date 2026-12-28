@@ -511,4 +511,8 @@ void Canvas::DrawIconCentered(text::Icon icon, Rect bounds, int pixel_size, Colo
   }
 }
 
+void Canvas::DrawAlphaMask(const uint8_t* alpha, int width, int height, int x, int y, Color color) {
+  DrawAlphaMaskClipped(alpha, width, height, x, y, color);
+}
+
 }  // namespace recovery_ui::ui

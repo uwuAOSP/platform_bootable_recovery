@@ -32,7 +32,7 @@ typedef std::pair<std::string, Device::BuiltinAction> menu_action_t;
 static std::vector<std::string> g_main_header{};
 static std::vector<menu_action_t> g_main_actions{
   { "Install or update", Device::APPLY_UPDATE },
-  { "Terminal", Device::MENU_ADVANCED },
+  { "Terminal", Device::OPEN_TERMINAL },
   { "Settings", Device::MENU_ADVANCED },
   { "Power", Device::MENU_POWER },
   { "Reset", Device::MENU_WIPE },

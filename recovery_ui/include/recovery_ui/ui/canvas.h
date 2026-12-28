@@ -58,6 +58,8 @@ class Canvas {
   // Draws icon optically centered inside bounds using its non-zero alpha bounding box.
   void DrawIconCentered(text::Icon icon, Rect bounds, int pixel_size, Color color,
                         text::IconVariant variant = text::IconVariant::kOutlined);
+  // Draws a caller-provided 8-bit alpha mask (width * height bytes) tinted with |color|.
+  void DrawAlphaMask(const uint8_t* alpha, int width, int height, int x, int y, Color color);
 
  private:
   void DrawAlphaMaskClipped(const uint8_t* alpha, int src_w, int src_h, int x, int y, Color color);

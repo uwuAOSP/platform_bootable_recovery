@@ -673,6 +673,12 @@ change_menu:
         break;
       }
 
+      case Device::OPEN_TERMINAL: {
+        ScreenRecoveryUI* screen_ui = static_cast<ScreenRecoveryUI*>(ui);
+        screen_ui->RunTerminal();
+        break;
+      }
+
       case Device::MOUNT_SYSTEM: {
         static bool mounted = false;
         if (!mounted) {
