@@ -20,10 +20,24 @@ struct FaceData {
   const uint8_t* bitmap;
   int ascent;
   int descent;
+  const uint32_t* extra_codepoints = nullptr;
+  int extra_count = 0;
 };
 
 FaceData GetFace(Typeface typeface, Weight weight) {
   const bool bold = weight == Weight::kBold;
+  if (typeface == Typeface::kJetBrainsMono) {
+    return bold ? FaceData{fontdata::kJetBrainsMonoBold, fontdata::kJetBrainsMonoBoldData,
+                           fontdata::kJetBrainsMonoBoldAscent,
+                           fontdata::kJetBrainsMonoBoldDescent,
+                           fontdata::kJetBrainsMonoExtraCodepoints,
+                           fontdata::kJetBrainsMonoExtraCount}
+                : FaceData{fontdata::kJetBrainsMonoRegular, fontdata::kJetBrainsMonoRegularData,
+                           fontdata::kJetBrainsMonoRegularAscent,
+                           fontdata::kJetBrainsMonoRegularDescent,
+                           fontdata::kJetBrainsMonoExtraCodepoints,
+                           fontdata::kJetBrainsMonoExtraCount};
+  }
   if (typeface == Typeface::kOutfit) {
     return bold ? FaceData{fontdata::kOutfitBold, fontdata::kOutfitBoldData,
                            fontdata::kOutfitBoldAscent, fontdata::kOutfitBoldDescent}
@@ -68,8 +82,17 @@ uint32_t NextCodepoint(std::string_view text, size_t* position) {
 }
 
 const Glyph& GetGlyph(const FaceData& face, uint32_t codepoint) {
-  if (codepoint < 32 || codepoint > 126) codepoint = '?';
-  return face.glyphs[codepoint - 32];
+  if (codepoint >= 32 && codepoint <= 126) {
+    return face.glyphs[codepoint - 32];
+  }
+  if (face.extra_codepoints != nullptr) {
+    for (int i = 0; i < face.extra_count; ++i) {
+      if (face.extra_codepoints[i] == codepoint) {
+        return face.glyphs[(127 - 32) + i];
+      }
+    }
+  }
+  return face.glyphs['?' - 32];
 }
 
 double Scale(int pixel_size) {

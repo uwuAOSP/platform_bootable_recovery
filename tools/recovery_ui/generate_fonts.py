@@ -24,6 +24,31 @@ FONTS = {
     "Outfit": "fc7287273e66929776e2ba54f144fe699080bec29f61bf649d70d871468aeade",
 }
 
+STATIC_MONO_FONTS = {
+    "JetBrainsMono": {
+        "Regular": ("JetBrainsMono.ttf", "f2a5ea6cfab397445ffab00c0370927b66d61e560a05db5db271b42006381c1a"),
+        "Bold": ("JetBrainsMonoBold.ttf", "f799fc4b215c7b7254bf6cee51c0bce122ac684b53b46fd3cb83d408a0ccf385"),
+    },
+}
+
+# Curated Powerline / Nerd Font glyphs baked into JetBrainsMono for terminal prompts.
+MONO_EXTRA_CODEPOINTS = [
+    0x03BB,  # λ
+    0x276F,  # ❯
+    0x279C,  # ➜
+    0xE0B0,  #  Powerline right solid triangle
+    0xE0B1,  #  Powerline right thin divider
+    0xE0B4,  #  Powerline right rounded cap
+    0xE0B6,  #  Powerline left rounded cap
+    0xE795,  #  Terminal
+    0xF00C,  #  Check
+    0xF00D,  #  Cross
+    0xF07B,  #  Folder
+    0xF0E7,  #  Root lightning
+    0xF17B,  #  Android
+    0xF17C,  #  Linux
+]
+
 SYMBOL_FONT_SHA256 = "a7bef8ca51a2f44bf088a91065077d6469558eee73d671aea26cbf2ebe8ab608"
 SYMBOLS = {
     "Back": 58820,
@@ -133,6 +158,32 @@ def main():
             )
 
             append_glyph_data(output, f"{family}{style}", font, range(32, 127))
+
+    for family, styles in STATIC_MONO_FONTS.items():
+        for style, (filename, expected_hash) in styles.items():
+            source = ROOT / "fonts" / filename
+            actual_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+            if actual_hash != expected_hash:
+                raise SystemExit(f"{source.name}: SHA-256 mismatch ({actual_hash})")
+            font = ImageFont.truetype(str(source), SIZE, layout_engine=ImageFont.Layout.BASIC)
+            ascent, descent = font.getmetrics()
+            output.extend(
+                [
+                    f"inline constexpr int k{family}{style}Ascent = {ascent};",
+                    f"inline constexpr int k{family}{style}Descent = {descent};",
+                ]
+            )
+            append_glyph_data(
+                output, f"{family}{style}", font, [*range(32, 127), *MONO_EXTRA_CODEPOINTS]
+            )
+        output.append(
+            f"inline constexpr uint32_t k{family}ExtraCodepoints[] = {{"
+            + ",".join(f"0x{cp:X}" for cp in MONO_EXTRA_CODEPOINTS)
+            + "};"
+        )
+        output.append(
+            f"inline constexpr int k{family}ExtraCount = {len(MONO_EXTRA_CODEPOINTS)};"
+        )
 
     symbol_source = ROOT / "fonts" / "MaterialSymbolsRounded.ttf"
     symbol_hash = hashlib.sha256(symbol_source.read_bytes()).hexdigest()

@@ -14,6 +14,7 @@ namespace recovery_ui::text {
 enum class Typeface {
   kGoogleSansFlex,
   kOutfit,
+  kJetBrainsMono,
 };
 
 enum class Weight {
