@@ -264,8 +264,11 @@ void RecoveryUI::CalibrateTouch(int fd) {
     touch_max_.y(info.maximum);
   }
 
-  if (touch_max_.x() > 0 && touch_max_.y() > 0) {
+  if (touch_max_.x() > touch_min_.x() && touch_max_.y() > touch_min_.y()) {
     calibrated = true;
+    LOG(INFO) << "Touch calibrated: x=[" << touch_min_.x() << "," << touch_max_.x()
+              << "] y=[" << touch_min_.y() << "," << touch_max_.y()
+              << "] fb=" << gr_fb_width_real() << "x" << gr_fb_height_real();
   }
 }
 
@@ -426,7 +429,11 @@ int RecoveryUI::OnInputEvent(int fd, uint32_t epevents) {
       case ABS_MT_POSITION_X:
         touch_finger_down_ = true;
         touch_saw_x_ = true;
-        touch_pos_.x(ev.value * gr_fb_width_real() / (touch_max_.x() - touch_min_.x()));
+        if (touch_max_.x() > touch_min_.x()) {
+          const int64_t span = static_cast<int64_t>(touch_max_.x() - touch_min_.x());
+          const int64_t val = static_cast<int64_t>(ev.value - touch_min_.x());
+          touch_pos_.x(static_cast<int>(val * gr_fb_width_real() / span));
+        }
         if (touch_reported_ && touch_saw_y_) {
           OnTouchTrack();
           touch_saw_x_ = touch_saw_y_ = false;
@@ -436,7 +443,11 @@ int RecoveryUI::OnInputEvent(int fd, uint32_t epevents) {
       case ABS_MT_POSITION_Y:
         touch_finger_down_ = true;
         touch_saw_y_ = true;
-        touch_pos_.y(ev.value * gr_fb_height_real() / (touch_max_.y() - touch_min_.y()));
+        if (touch_max_.y() > touch_min_.y()) {
+          const int64_t span = static_cast<int64_t>(touch_max_.y() - touch_min_.y());
+          const int64_t val = static_cast<int64_t>(ev.value - touch_min_.y());
+          touch_pos_.y(static_cast<int>(val * gr_fb_height_real() / span));
+        }
         if (touch_reported_ && touch_saw_x_) {
           OnTouchTrack();
           touch_saw_x_ = touch_saw_y_ = false;
@@ -561,6 +572,7 @@ void RecoveryUI::TimeKey(int key_code, int count) {
 }
 
 void RecoveryUI::EnqueueKey(int key_code) {
+  LOG(INFO) << "EnqueueKey: code=" << key_code;
   std::lock_guard<std::mutex> lg(event_queue_mutex);
   const int queue_max = sizeof(event_queue) / sizeof(event_queue[0]);
   if (event_queue_len < queue_max) {
@@ -571,6 +583,7 @@ void RecoveryUI::EnqueueKey(int key_code) {
 }
 
 void RecoveryUI::EnqueueTouch(const Point& pos) {
+  LOG(INFO) << "EnqueueTouch: pos=(" << pos.x() << "," << pos.y() << ")";
   std::lock_guard<std::mutex> lg(event_queue_mutex);
   const int queue_max = sizeof(event_queue) / sizeof(event_queue[0]);
   if (event_queue_len < queue_max) {
