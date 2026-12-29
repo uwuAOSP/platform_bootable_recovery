@@ -55,6 +55,7 @@
 #include "recovery_ui/device.h"
 #include "recovery_ui/font.h"
 #include "recovery_ui/ui.h"
+#include "recovery_ui/ui/device_info_page.h"
 #include "recovery_ui/ui/fastbootd_page.h"
 #include "recovery_ui/ui/haptics.h"
 #include "recovery_ui/ui/home_page.h"
@@ -991,7 +992,6 @@ void ScreenRecoveryUI::RunTerminal() {
     last_page_frame_ = gr_capture_frame();
     next_transition_pop_ = true;
   }
-  Redraw();
 }
 
 void ScreenRecoveryUI::DrawHomePageLocked(int selection) {
@@ -1026,6 +1026,11 @@ std::vector<std::string> ScreenRecoveryUI::CollectTextLogLinesLocked() const {
   return lines;
 }
 
+static float SteadyAnimSeconds() {
+  static const auto kStart = std::chrono::steady_clock::now();
+  return std::chrono::duration<float>(std::chrono::steady_clock::now() - kStart).count();
+}
+
 void ScreenRecoveryUI::DrawProgressPageLocked() {
   recovery_ui::ui::ProgressState state;
   if (current_icon_ == ERASING) {
@@ -1039,7 +1044,7 @@ void ScreenRecoveryUI::DrawProgressPageLocked() {
   }
   state.determinate = (progressBarType == DETERMINATE);
   state.fraction = progressScopeStart + progress * progressScopeSize;
-  state.anim_time_sec = static_cast<float>(now());
+  state.anim_time_sec = SteadyAnimSeconds();
   state.stage = stage;
   state.max_stage = max_stage;
   state.log_lines = CollectTextLogLinesLocked();
@@ -1071,7 +1076,7 @@ void ScreenRecoveryUI::DrawMenuPageLocked(TextMenu* text_menu) {
     recovery_ui::ui::ProgressPage::DrawSideloadWaiting(
         canvas, recovery_ui::ui::DefaultTheme(), margin_width_, margin_height_,
         text_menu->text_headers(), items, text_menu->selection(), CollectTextLogLinesLocked(),
-        &menu_page_layout_, static_cast<float>(now()));
+        &menu_page_layout_, SteadyAnimSeconds());
     text_menu->SetMaxDisplayItems(items.size());
     return;
   }
@@ -1211,6 +1216,12 @@ std::vector<std::string> ScreenRecoveryUI::GetMenuHelpMessage() const {
 // locked.
 void ScreenRecoveryUI::draw_screen_locked() {
   if (!show_text) {
+    if (!fastbootd_logo_enabled_ &&
+        (current_icon_ == INSTALLING_UPDATE || current_icon_ == ERASING ||
+         current_icon_ == ERROR || progressBarType != EMPTY)) {
+      DrawProgressPageLocked();
+      return;
+    }
     draw_background_locked();
     draw_foreground_locked();
     return;
@@ -1233,7 +1244,10 @@ void ScreenRecoveryUI::draw_screen_locked() {
   }
 
   if (!menu_ && !fastbootd_logo_enabled_) {
-    DrawProgressPageLocked();
+    if (current_icon_ == INSTALLING_UPDATE || current_icon_ == ERASING ||
+        current_icon_ == ERROR || progressBarType != EMPTY) {
+      DrawProgressPageLocked();
+    }
     return;
   }
 
@@ -1355,6 +1369,11 @@ void ScreenRecoveryUI::draw_battery_capacity_locked() {
 // Redraw everything on the screen and flip the screen (make it visible).
 // Should only be called with updateMutex locked.
 void ScreenRecoveryUI::update_screen_locked() {
+  if (show_text && !menu_ && !fastbootd_logo_enabled_ &&
+      current_icon_ != INSTALLING_UPDATE && current_icon_ != ERASING &&
+      current_icon_ != ERROR && progressBarType == EMPTY) {
+    return;
+  }
   draw_screen_locked();
   gr_flip();
 }
@@ -1437,6 +1456,7 @@ void ScreenRecoveryUI::ProgressThreadLoop() {
   while (!progress_thread_stopped_) {
     double start = now();
     bool redraw = false;
+    bool wavy_active = false;
     {
       std::lock_guard<std::mutex> lg(updateMutex);
 
@@ -1469,13 +1489,14 @@ void ScreenRecoveryUI::ProgressThreadLoop() {
         }
       }
 
-      // Animate wavy progress bar on Glif installing / sideload waiting screens.
-      bool wavy_active = false;
-      if (show_text && !fastbootd_logo_enabled_) {
+      // Animate wavy progress bar on Glif installing / erasing / sideload screens
+      // (both interactive and unattended BCB flows).
+      if (!fastbootd_logo_enabled_) {
         if (!menu_ && (current_icon_ == INSTALLING_UPDATE || current_icon_ == ERASING ||
                        progressBarType != EMPTY)) {
           wavy_active = true;
-        } else if (menu_ && menu_->AsTextMenu() != nullptr && menu_->ItemsCount() == 1) {
+        } else if (show_text && menu_ && menu_->AsTextMenu() != nullptr &&
+                   menu_->ItemsCount() == 1) {
           const auto& hdrs = menu_->AsTextMenu()->text_headers();
           if (!hdrs.empty() && (hdrs[0] == "ADB Sideload" || hdrs[0] == "Rescue mode")) {
             wavy_active = true;
@@ -1491,10 +1512,16 @@ void ScreenRecoveryUI::ProgressThreadLoop() {
     }
 
     double end = now();
-    // minimum of 20ms delay between frames
-    double delay = interval - (end - start);
-    if (delay < 0.02) delay = 0.02;
-    usleep(static_cast<useconds_t>(delay * 1000000));
+    if (wavy_active) {
+      double delay = (1.0 / 60.0) - (end - start);
+      if (delay < 0.004) delay = 0.004;
+      usleep(static_cast<useconds_t>(delay * 1000000));
+    } else {
+      // minimum of 20ms delay between frames
+      double delay = interval - (end - start);
+      if (delay < 0.02) delay = 0.02;
+      usleep(static_cast<useconds_t>(delay * 1000000));
+    }
   }
 }
 
@@ -2094,7 +2121,133 @@ void ScreenRecoveryUI::ShowFile(const std::string& filename) {
     }
   }
 
-  Redraw();
+  {
+    std::lock_guard<std::mutex> lg(updateMutex);
+    recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+    recovery_ui::ui::LogViewerPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                         margin_height_, state, keyboard, &layout);
+    last_page_frame_ = gr_capture_frame();
+    next_transition_pop_ = true;
+  }
+}
+
+void ScreenRecoveryUI::ShowDeviceInfo() {
+  const auto data = recovery_ui::ui::DeviceInfoPage::Collect(ScreenWidth(), ScreenHeight());
+  float scroll_y = 0.0f;
+  recovery_ui::ui::MenuPageLayout layout{};
+
+  auto redraw_info = [&]() {
+    std::lock_guard<std::mutex> lg(updateMutex);
+    recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+    recovery_ui::ui::DeviceInfoPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                          margin_height_, data, scroll_y, &layout);
+    gr_flip();
+  };
+
+  {
+    std::lock_guard<std::mutex> lg(updateMutex);
+    recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+    recovery_ui::ui::DeviceInfoPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                          margin_height_, data, scroll_y, &layout);
+    auto to_frame = gr_capture_frame();
+    if (last_page_frame_ && to_frame) {
+      recovery_ui::ui::PageTransition::Play(last_page_frame_.get(), to_frame.get(),
+                                            recovery_ui::ui::TransitionType::kPush);
+    } else {
+      gr_flip();
+    }
+    last_page_frame_.reset();
+  }
+  FlushKeys();
+
+  while (true) {
+    const InputEvent evt = WaitInputEvent();
+    if (evt.type() == EventType::EXTRA && evt.key() == static_cast<int>(KeyError::INTERRUPTED)) {
+      break;
+    }
+    if (evt.type() == EventType::KEY) {
+      const int key = evt.key();
+      if (key == KEY_BACK || key == KEY_ESC || key == KEY_POWER) {
+        break;
+      }
+      if (key == KEY_VOLUMEUP || key == KEY_UP || key == KEY_PAGEUP) {
+        scroll_y = std::max(0.0f, scroll_y - 240.0f);
+        redraw_info();
+      } else if (key == KEY_VOLUMEDOWN || key == KEY_DOWN || key == KEY_PAGEDOWN) {
+        scroll_y = std::min(static_cast<float>(layout.max_scroll_px), scroll_y + 240.0f);
+        redraw_info();
+      }
+    } else if (evt.type() == EventType::TOUCH_DRAG) {
+      const float next =
+          std::clamp(scroll_y - static_cast<float>(evt.pos().y()), 0.0f,
+                     static_cast<float>(layout.max_scroll_px));
+      if (std::fabs(next - scroll_y) >= 0.5f) {
+        scroll_y = next;
+        redraw_info();
+      }
+    } else if (evt.type() == EventType::TOUCH_DRAG_END) {
+      float vel = -static_cast<float>(evt.pos().y());
+      for (int f = 0; f < 24 && std::fabs(vel) > 80.0f; ++f) {
+        const float next = std::clamp(scroll_y + vel * 0.016f, 0.0f,
+                                      static_cast<float>(layout.max_scroll_px));
+        if (std::fabs(next - scroll_y) < 0.5f) break;
+        scroll_y = next;
+        redraw_info();
+        vel *= 0.85f;
+        usleep(14000);
+      }
+      const float collapse = static_cast<float>(layout.collapse_range_px);
+      if (collapse > 1.0f && scroll_y > 1.0f && scroll_y < collapse - 1.0f) {
+        const float target = (scroll_y < collapse * 0.5f) ? 0.0f : collapse;
+        const float start = scroll_y;
+        for (int f = 1; f <= 8; ++f) {
+          const float u = static_cast<float>(f) / 8.0f;
+          const float ease = 1.0f - (1.0f - u) * (1.0f - u) * (1.0f - u);
+          scroll_y = start + (target - start) * ease;
+          redraw_info();
+          usleep(14000);
+        }
+      }
+    } else if (evt.type() == EventType::TOUCH) {
+      Point p = evt.pos();
+      Point point;
+      const auto scaleX = static_cast<double>(p.x()) / ScreenWidth();
+      const auto scaleY = static_cast<double>(p.y()) / ScreenHeight();
+      switch (gr_touch_rotation()) {
+        case GRRotation::NONE:
+          point.x(ScreenWidth() * scaleX);
+          point.y(ScreenHeight() * scaleY);
+          break;
+        case GRRotation::RIGHT:
+          point.x(ScreenWidth() * scaleY);
+          point.y(ScreenHeight() - (ScreenHeight() * scaleX));
+          break;
+        case GRRotation::DOWN:
+          point.x(ScreenWidth() - (ScreenWidth() * scaleX));
+          point.y(ScreenHeight() - (ScreenHeight() * scaleY));
+          break;
+        case GRRotation::LEFT:
+          point.x(ScreenWidth() - (ScreenWidth() * scaleY));
+          point.y(ScreenHeight() * scaleX);
+          break;
+      }
+      point.x(point.x() - gr_overscan_offset_x());
+      point.y(point.y() - gr_overscan_offset_y());
+      if (layout.back_bounds.Contains(point.x(), point.y())) {
+        recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kClick);
+        break;
+      }
+    }
+  }
+
+  {
+    std::lock_guard<std::mutex> lg(updateMutex);
+    recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+    recovery_ui::ui::DeviceInfoPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                          margin_height_, data, scroll_y, &layout);
+    last_page_frame_ = gr_capture_frame();
+    next_transition_pop_ = true;
+  }
 }
 
 std::unique_ptr<Menu> ScreenRecoveryUI::CreateMenu(

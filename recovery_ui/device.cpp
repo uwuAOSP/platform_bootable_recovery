@@ -37,6 +37,7 @@ static std::vector<menu_action_t> g_main_actions{
   { "Settings", Device::MENU_ADVANCED },
   { "Power", Device::MENU_POWER },
   { "Reset", Device::MENU_WIPE },
+  { "Device info", Device::SHOW_DEVICE_INFO },
 };
 
 static std::vector<std::string> g_power_header{ "Reboot to..." };

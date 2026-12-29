@@ -60,6 +60,7 @@ cc_library {
         "stub_ui.cpp",
         "ui.cpp",
         "ui/canvas.cpp",
+        "ui/device_info_page.cpp",
         "ui/fastbootd_page.cpp",
         "ui/haptics.cpp",
         "ui/home_page.cpp",

@@ -362,6 +362,7 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   void CheckBackgroundTextImages();
   void CheckFontsAndIcons();
   void RunTerminal();
+  void ShowDeviceInfo();
   void DrawHomePageLocked(int selection);
   void DrawMenuPageLocked(TextMenu* text_menu);
   void DrawFastbootdPageLocked(TextMenu* text_menu);
@@ -514,7 +515,7 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   std::unique_ptr<GRSurface> back_icon_;
   std::unique_ptr<GRSurface> back_icon_sel_;
   std::unique_ptr<GRSurface> fastbootd_logo_;
-  std::array<recovery_ui::ui::Rect, 6> home_card_bounds_{};
+  std::array<recovery_ui::ui::Rect, 7> home_card_bounds_{};
   recovery_ui::ui::MenuPageLayout menu_page_layout_{};
   recovery_ui::ui::MenuToggleState menu_toggle_state_{};
   recovery_ui::ui::MenuToggleState menu_toggle_target_{};

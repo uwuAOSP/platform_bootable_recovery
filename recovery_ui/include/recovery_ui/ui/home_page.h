@@ -14,10 +14,11 @@ namespace recovery_ui::ui {
 
 class HomePage {
  public:
-  static constexpr size_t kCardCount = 6;
+  static constexpr size_t kCardCount = 7;
 
   // Draws the redesigned Home screen and outputs hit-test bounds for each card:
-  // [0]=Install or update, [1]=Terminal, [2]=Logs, [3]=Settings, [4]=Power, [5]=Reset.
+  // [0]=Install or update, [1]=Terminal, [2]=Logs, [3]=Settings, [4]=Power, [5]=Reset,
+  // [6]=Device info.
   static void Draw(Canvas& canvas, const Theme& theme, int margin_x, int margin_y, int selection,
                    std::array<Rect, kCardCount>* out_card_bounds);
 };

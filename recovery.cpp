@@ -862,6 +862,12 @@ change_menu:
         break;
       }
 
+      case Device::SHOW_DEVICE_INFO: {
+        ScreenRecoveryUI* screen_ui = static_cast<ScreenRecoveryUI*>(ui);
+        screen_ui->ShowDeviceInfo();
+        break;
+      }
+
       case Device::MOUNT_SYSTEM: {
         static bool mounted = false;
         const bool adb_enabled = (android::base::GetProperty("sys.usb.config", "") == "adb");
