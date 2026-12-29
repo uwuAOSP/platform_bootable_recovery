@@ -48,7 +48,7 @@ class DeviceInfoPage {
   // Draws the SettingsLib/Spa-styled scrollable Device info page with collapsing LargeTopAppBar.
   static void Draw(Canvas& canvas, const Theme& theme, int margin_x, int margin_y,
                    const DeviceInfoData& data, float scroll_offset_px,
-                   MenuPageLayout* out_layout);
+                   MenuPageLayout* out_layout, Rect pane_bounds = Rect{});
 };
 
 }  // namespace recovery_ui::ui

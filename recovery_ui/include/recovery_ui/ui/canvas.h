@@ -17,6 +17,8 @@ class Canvas {
  public:
   Canvas(int width, int height);
 
+  static float ComputeScale(int width, int height);
+
   int Width() const {
     return width_;
   }
@@ -26,6 +28,21 @@ class Canvas {
   float Scale() const {
     return scale_;
   }
+  bool IsLandscape() const {
+    return width_ > height_;
+  }
+  bool IsTablet() const {
+    return width_ > height_ || (static_cast<float>(width_) / scale_) >= 580.0f;
+  }
+  // Matches Google Settings ActivityEmbedding split thresholds: w>=720dp, h>=600dp, sw>=600dp.
+  bool IsTwoPane() const;
+  // Primary pane width using Google Settings config_activity_embed_split_ratio (0.3636).
+  int SplitPaneX() const;
+  // Returns a horizontally centered content column (clamped to |max_dp| on wide screens).
+  Rect ContentFrame(int margin_x, float max_dp = 620.0f, float min_pad_dp = 16.0f) const;
+  // Returns a horizontally centered content column inside |bounds|.
+  Rect ContentFrameIn(Rect bounds, int margin_x, float max_dp = 620.0f,
+                      float min_pad_dp = 16.0f) const;
   int Dp(float value) const;
 
   void PushClip(Rect rect);

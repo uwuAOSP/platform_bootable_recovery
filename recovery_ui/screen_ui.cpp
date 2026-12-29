@@ -440,7 +440,7 @@ struct EdgeBackSession {
     state.triggered = triggered;
     state.committed_t = 0.0f;
 
-    const float scale = static_cast<float>(std::min(gr_fb_width(), gr_fb_height())) / 380.0f;
+    const float scale = recovery_ui::ui::Canvas::ComputeScale(gr_fb_width(), gr_fb_height());
     animator.Step(state, scale, dt);
 
     std::lock_guard<std::mutex> lg(mtx);
@@ -457,7 +457,7 @@ struct EdgeBackSession {
   // Returns true if the gesture committed a Back navigation.
   bool OnEnd(int triggered_flag, const GRSurface* underlying, std::mutex& mtx) {
     const bool committed = (triggered_flag != 0) && state.active;
-    const float scale = static_cast<float>(std::min(gr_fb_width(), gr_fb_height())) / 380.0f;
+    const float scale = recovery_ui::ui::Canvas::ComputeScale(gr_fb_width(), gr_fb_height());
     if (base_frame && state.active) {
       if (committed) {
         for (int f = 1; f <= 10; ++f) {
@@ -864,10 +864,20 @@ void ScreenRecoveryUI::DrawMenuPageLocked(TextMenu* text_menu) {
   }
 
   const size_t prev_start = text_menu->MenuStart();
+  recovery_ui::ui::Rect detail_pane{};
+  if (canvas.IsTwoPane() && !text_menu->IsMain()) {
+    const int split_x = canvas.SplitPaneX();
+    recovery_ui::ui::HomePage::DrawSidebar(
+        canvas, recovery_ui::ui::DefaultTheme(),
+        recovery_ui::ui::Rect{0, 0, split_x, canvas.Height()}, margin_height_,
+        two_pane_active_home_, &home_card_bounds_);
+    detail_pane = recovery_ui::ui::Rect{split_x, 0, canvas.Width() - split_x, canvas.Height()};
+  }
   recovery_ui::ui::MenuPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
                                   margin_height_, text_menu->text_headers(), items, prev_start,
                                   text_menu->selection(), !text_menu->IsMain(),
-                                  &menu_page_layout_, &menu_toggle_state_, menu_scroll_y_);
+                                  &menu_page_layout_, &menu_toggle_state_, menu_scroll_y_,
+                                  detail_pane);
   if (menu_page_layout_.max_visible_items > 0) {
     text_menu->SetMaxDisplayItems(menu_page_layout_.max_visible_items);
   }
@@ -1688,20 +1698,32 @@ void ScreenRecoveryUI::ShowDeviceInfo() {
   const auto data = recovery_ui::ui::DeviceInfoPage::Collect(ScreenWidth(), ScreenHeight());
   float scroll_y = 0.0f;
   recovery_ui::ui::MenuPageLayout layout{};
+  two_pane_active_home_ = 6;
+
+  auto draw_device_info_locked = [&]() {
+    recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+    recovery_ui::ui::Rect detail_pane{};
+    if (canvas.IsTwoPane()) {
+      const int split_x = canvas.SplitPaneX();
+      recovery_ui::ui::HomePage::DrawSidebar(
+          canvas, recovery_ui::ui::DefaultTheme(),
+          recovery_ui::ui::Rect{0, 0, split_x, canvas.Height()}, margin_height_,
+          /*active_index=*/6, &home_card_bounds_);
+      detail_pane = recovery_ui::ui::Rect{split_x, 0, canvas.Width() - split_x, canvas.Height()};
+    }
+    recovery_ui::ui::DeviceInfoPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                          margin_height_, data, scroll_y, &layout, detail_pane);
+  };
 
   auto redraw_info = [&]() {
     std::lock_guard<std::mutex> lg(updateMutex);
-    recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
-    recovery_ui::ui::DeviceInfoPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
-                                          margin_height_, data, scroll_y, &layout);
+    draw_device_info_locked();
     gr_flip();
   };
 
   {
     std::lock_guard<std::mutex> lg(updateMutex);
-    recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
-    recovery_ui::ui::DeviceInfoPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
-                                          margin_height_, data, scroll_y, &layout);
+    draw_device_info_locked();
     auto to_frame = gr_capture_frame();
     if (last_page_frame_ && to_frame) {
       recovery_ui::ui::PageTransition::Play(last_page_frame_.get(), to_frame.get(),
@@ -1720,15 +1742,8 @@ void ScreenRecoveryUI::ShowDeviceInfo() {
       break;
     }
     if (evt.type() == EventType::EDGE_BACK) {
-      edge_back.OnDrag(
-          evt.pos().x(), evt.pos().y(), underlying_page_frame_.get(),
-          [&]() {
-            recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
-            recovery_ui::ui::DeviceInfoPage::Draw(canvas, recovery_ui::ui::DefaultTheme(),
-                                                  margin_width_, margin_height_, data, scroll_y,
-                                                  &layout);
-          },
-          updateMutex);
+      edge_back.OnDrag(evt.pos().x(), evt.pos().y(), underlying_page_frame_.get(),
+                       draw_device_info_locked, updateMutex);
       continue;
     } else if (evt.type() == EventType::EDGE_BACK_END) {
       if (edge_back.OnEnd(evt.pos().x(), underlying_page_frame_.get(), updateMutex)) {
@@ -1808,6 +1823,21 @@ void ScreenRecoveryUI::ShowDeviceInfo() {
         recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kClick);
         break;
       }
+      if (recovery_ui::ui::Canvas(ScreenWidth(), ScreenHeight()).IsTwoPane()) {
+        bool switched = false;
+        for (size_t i = 0; i < home_card_bounds_.size(); ++i) {
+          if (home_card_bounds_[i].Contains(point.x(), point.y())) {
+            recovery_ui::ui::Haptics::Perform(i == 5 ? recovery_ui::ui::HapticEffect::kHeavyClick
+                                                     : recovery_ui::ui::HapticEffect::kClick);
+            if (i != 6) {
+              pending_home_switch_ = static_cast<int>(i);
+              switched = true;
+            }
+            break;
+          }
+        }
+        if (switched) break;
+      }
       for (const auto& hit : layout.items) {
         if (hit.index == recovery_ui::ui::DeviceInfoPage::kPropsItemIndex &&
             hit.bounds.Contains(point.x(), point.y())) {
@@ -1816,10 +1846,7 @@ void ScreenRecoveryUI::ShowDeviceInfo() {
           {
             std::lock_guard<std::mutex> lg(updateMutex);
             saved_parent = std::move(underlying_page_frame_);
-            recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
-            recovery_ui::ui::DeviceInfoPage::Draw(canvas, recovery_ui::ui::DefaultTheme(),
-                                                  margin_width_, margin_height_, data, scroll_y,
-                                                  &layout);
+            draw_device_info_locked();
             last_page_frame_ = gr_capture_frame();
             next_transition_pop_ = false;
           }
@@ -1827,10 +1854,7 @@ void ScreenRecoveryUI::ShowDeviceInfo() {
                        recovery_ui::ui::DeviceInfoPage::CollectAllProperties());
           {
             std::lock_guard<std::mutex> lg(updateMutex);
-            recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
-            recovery_ui::ui::DeviceInfoPage::Draw(canvas, recovery_ui::ui::DefaultTheme(),
-                                                  margin_width_, margin_height_, data, scroll_y,
-                                                  &layout);
+            draw_device_info_locked();
             auto to_frame = gr_capture_frame();
             if (last_page_frame_ && to_frame) {
               recovery_ui::ui::PageTransition::Play(last_page_frame_.get(), to_frame.get(),
@@ -1850,9 +1874,7 @@ void ScreenRecoveryUI::ShowDeviceInfo() {
 
   {
     std::lock_guard<std::mutex> lg(updateMutex);
-    recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
-    recovery_ui::ui::DeviceInfoPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
-                                          margin_height_, data, scroll_y, &layout);
+    draw_device_info_locked();
     last_page_frame_ = gr_capture_frame();
     next_transition_pop_ = true;
   }
@@ -1925,7 +1947,7 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
           new_sel = menu_->Select(static_cast<int>(i));
           draw_screen_locked();
           if (auto base = gr_capture_frame()) {
-            const float scale = static_cast<float>(std::min(ScreenWidth(), ScreenHeight())) / 380.0f;
+            const float scale = recovery_ui::ui::Canvas::ComputeScale(ScreenWidth(), ScreenHeight());
             const int card_r = (i >= 1 && i <= 3)
                                    ? (home_card_bounds_[i].h / 2)
                                    : static_cast<int>(std::lround(24.0f * scale));
@@ -1942,11 +1964,35 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
 
     if (menu_->AsTextMenu() != nullptr) {
       if (!fastbootd_logo_enabled_ && !menu_->IsMain() &&
+          recovery_ui::ui::Canvas(ScreenWidth(), ScreenHeight()).IsTwoPane()) {
+        for (size_t i = 0; i < home_card_bounds_.size(); ++i) {
+          if (home_card_bounds_[i].Contains(point.x(), point.y())) {
+            recovery_ui::ui::Haptics::Perform(i == 5 ? recovery_ui::ui::HapticEffect::kHeavyClick
+                                                     : recovery_ui::ui::HapticEffect::kClick);
+            draw_screen_locked();
+            if (auto base = gr_capture_frame()) {
+              const float scale =
+                  recovery_ui::ui::Canvas::ComputeScale(ScreenWidth(), ScreenHeight());
+              const int card_r = (i >= 1 && i <= 3)
+                                     ? (home_card_bounds_[i].h / 2)
+                                     : static_cast<int>(std::lround(20.0f * scale));
+              recovery_ui::ui::PageTransition::PlayRipple(base.get(), home_card_bounds_[i], card_r,
+                                                          point.x(), point.y(), scale);
+            }
+            if (static_cast<int>(i) != two_pane_active_home_) {
+              pending_home_switch_ = static_cast<int>(i);
+              return Device::kGoBack;
+            }
+            return Device::kNoAction;
+          }
+        }
+      }
+      if (!fastbootd_logo_enabled_ && !menu_->IsMain() &&
           menu_page_layout_.back_bounds.Contains(point.x(), point.y())) {
         recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kClick);
         draw_screen_locked();
         if (auto base = gr_capture_frame()) {
-          const float scale = static_cast<float>(std::min(ScreenWidth(), ScreenHeight())) / 380.0f;
+          const float scale = recovery_ui::ui::Canvas::ComputeScale(ScreenWidth(), ScreenHeight());
           recovery_ui::ui::PageTransition::PlayRipple(base.get(), menu_page_layout_.back_bounds,
                                                       menu_page_layout_.back_bounds.h / 2,
                                                       point.x(), point.y(), scale);
@@ -1969,7 +2015,7 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
           new_sel = menu_->Select(hit.index);
           draw_screen_locked();
           if (auto base = gr_capture_frame()) {
-            const float scale = static_cast<float>(std::min(ScreenWidth(), ScreenHeight())) / 380.0f;
+            const float scale = recovery_ui::ui::Canvas::ComputeScale(ScreenWidth(), ScreenHeight());
             const int r = std::min(hit.bounds.h / 2, static_cast<int>(std::lround(18.0f * scale)));
             recovery_ui::ui::PageTransition::PlayRipple(base.get(), hit.bounds, r, point.x(),
                                                         point.y(), scale);
@@ -2006,6 +2052,17 @@ size_t ScreenRecoveryUI::ShowMenu(std::unique_ptr<Menu>&& menu, bool menu_only,
   if (IsKeyInterrupted()) return static_cast<size_t>(KeyError::INTERRUPTED);
 
   CHECK(menu != nullptr);
+  const bool is_main_menu = menu->IsMain();
+
+  if (pending_home_switch_ >= 0) {
+    if (is_main_menu) {
+      const int target = pending_home_switch_;
+      pending_home_switch_ = -1;
+      two_pane_active_home_ = target;
+      return static_cast<size_t>(target);
+    }
+    return static_cast<size_t>(Device::kGoBack);
+  }
 
   // Starts and displays the menu with M3 page transition (or in-place switch animation).
   {
@@ -2214,6 +2271,10 @@ size_t ScreenRecoveryUI::ShowMenu(std::unique_ptr<Menu>&& menu, bool menu_only,
     menu_.reset();
   }
 
+  if (is_main_menu && chosen_item >= 0 &&
+      static_cast<size_t>(chosen_item) < recovery_ui::ui::HomePage::kCardCount) {
+    two_pane_active_home_ = chosen_item;
+  }
   return chosen_item;
 }
 

@@ -21,8 +21,10 @@ BatteryStatus ReadBatteryStatus();
 class Scaffold {
  public:
   // Draws top bar (optional back button + battery pill). Returns bottom Y of the top bar.
+  // When |left_origin_x| > 0 (two-pane detail view), the back button anchors inside the right pane.
   static int DrawTopBar(Canvas& canvas, const Theme& theme, int margin_x, int margin_top,
-                        bool show_back, bool back_focused, Rect* out_back_bounds = nullptr);
+                        bool show_back, bool back_focused, Rect* out_back_bounds = nullptr,
+                        int left_origin_x = 0);
 };
 
 }  // namespace recovery_ui::ui

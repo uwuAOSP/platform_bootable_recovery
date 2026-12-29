@@ -13,6 +13,10 @@
 #include <string>
 #include <unordered_map>
 
+#ifdef __ANDROID__
+#include <android-base/properties.h>
+#endif
+
 #include "minui/minui.h"
 
 namespace recovery_ui::ui {
@@ -213,11 +217,54 @@ CornerRadii ClampRadii(Rect rect, CornerRadii r) {
 
 }  // namespace
 
+float Canvas::ComputeScale(int width, int height) {
+  const int min_dim = std::min(width, height);
+  const bool landscape = width > height;
+#ifdef __ANDROID__
+  const int lcd_density = android::base::GetIntProperty("ro.sf.lcd_density", 0);
+  if (lcd_density >= 160 && lcd_density <= 640) {
+    const float density_scale = static_cast<float>(lcd_density) / 160.0f;
+    const float sw_dp = static_cast<float>(min_dim) / density_scale;
+    if (landscape || sw_dp >= 560.0f) {
+      return std::clamp(density_scale, 1.25f, 3.0f);
+    }
+  }
+#endif
+  if (landscape || min_dim >= 1500) {
+    return std::clamp(static_cast<float>(min_dim) / 720.0f, 1.25f, 2.75f);
+  }
+  return std::max(0.75f, static_cast<float>(min_dim) / 360.0f);
+}
+
 Canvas::Canvas(int width, int height)
     : width_(width),
       height_(height),
-      scale_(std::max(0.75f, std::min(width, height) / 360.0f)) {
+      scale_(ComputeScale(width, height)) {
   clip_stack_.push_back(Rect{0, 0, width_, height_});
+}
+
+bool Canvas::IsTwoPane() const {
+  const float w_dp = static_cast<float>(width_) / scale_;
+  const float h_dp = static_cast<float>(height_) / scale_;
+  const float sw_dp = std::min(w_dp, h_dp);
+  return w_dp >= 720.0f && h_dp >= 600.0f && sw_dp >= 600.0f;
+}
+
+int Canvas::SplitPaneX() const {
+  return static_cast<int>(std::lround(static_cast<float>(width_) * 0.3636f));
+}
+
+Rect Canvas::ContentFrame(int margin_x, float max_dp, float min_pad_dp) const {
+  return ContentFrameIn(Rect{0, 0, width_, height_}, margin_x, max_dp, min_pad_dp);
+}
+
+Rect Canvas::ContentFrameIn(Rect bounds, int margin_x, float max_dp, float min_pad_dp) const {
+  const int pad_x = std::max(margin_x, Dp(min_pad_dp));
+  const int avail_w = std::max(1, bounds.w - 2 * pad_x);
+  const int max_w = Dp(max_dp);
+  const int content_w = std::min(avail_w, max_w);
+  const int content_x = bounds.x + (bounds.w - content_w) / 2;
+  return Rect{content_x, bounds.y, content_w, bounds.h};
 }
 
 int Canvas::Dp(float value) const {

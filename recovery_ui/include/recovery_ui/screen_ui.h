@@ -488,6 +488,8 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   bool next_transition_pop_ = false;
   recovery_ui::ui::FastbootdProgress fastbootd_progress_{};
   int fastbootd_kmsg_fd_ = -1;
+  int two_pane_active_home_ = -1;
+  int pending_home_switch_ = -1;
 };
 
 #endif  // RECOVERY_UI_H

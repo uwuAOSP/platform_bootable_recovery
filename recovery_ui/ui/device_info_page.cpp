@@ -308,7 +308,7 @@ std::vector<std::string> DeviceInfoPage::CollectAllProperties() {
 
 void DeviceInfoPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int margin_y,
                           const DeviceInfoData& data, float scroll_offset_px,
-                          MenuPageLayout* out_layout) {
+                          MenuPageLayout* out_layout, Rect pane_bounds) {
   if (out_layout) {
     out_layout->back_bounds = Rect{};
     out_layout->items.clear();
@@ -318,16 +318,24 @@ void DeviceInfoPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int 
     out_layout->scroll_viewport = Rect{};
   }
 
-  canvas.Clear(theme.bg);
+  const Rect pane = pane_bounds.Empty() ? Rect{0, 0, canvas.Width(), canvas.Height()} : pane_bounds;
+  if (pane_bounds.Empty()) {
+    canvas.Clear(theme.bg);
+  } else {
+    canvas.FillRect(pane, theme.bg);
+  }
 
-  const int top_y = std::max(margin_y + canvas.Dp(18), canvas.Dp(38));
+  const int top_y = canvas.IsLandscape()
+                        ? std::max(margin_y + canvas.Dp(12), canvas.Dp(20))
+                        : std::max(margin_y + canvas.Dp(18), canvas.Dp(38));
   const int bar_h = canvas.Dp(36);
   const int top_bar_bottom = top_y + bar_h;
   const int pinned_bottom = top_bar_bottom + canvas.Dp(10);
   const int bottom_safe_pad = std::max(margin_y, canvas.Dp(24));
 
-  const int pad_x = std::max(margin_x, canvas.Dp(16));
-  const int usable_w = canvas.Width() - 2 * pad_x;
+  const Rect content_frame = canvas.ContentFrameIn(pane, margin_x, 620.0f, 16.0f);
+  const int pad_x = content_frame.x;
+  const int usable_w = content_frame.w;
 
   constexpr std::string_view kTitle = "About device";
   const int title_px = canvas.Dp(26);
@@ -398,7 +406,7 @@ void DeviceInfoPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int 
   const int scroll_i = static_cast<int>(std::lround(scroll));
   const float collapse_t = std::clamp(scroll / static_cast<float>(collapse_range_px), 0.0f, 1.0f);
 
-  const Rect viewport{0, pinned_bottom, canvas.Width(), std::max(1, canvas.Height() - pinned_bottom)};
+  const Rect viewport{pane.x, pinned_bottom, pane.w, std::max(1, pane.Bottom() - pinned_bottom)};
   if (out_layout) {
     out_layout->collapse_range_px = collapse_range_px;
     out_layout->max_scroll_px = max_scroll_px;
@@ -498,7 +506,7 @@ void DeviceInfoPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int 
     const float scroll_frac = scroll / static_cast<float>(std::max(1, max_scroll_px));
     const int thumb_y =
         track_top + static_cast<int>(std::lround((track_h - thumb_h) * scroll_frac));
-    canvas.FillRoundedRect(Rect{canvas.Width() - sb_margin - sb_w, thumb_y, sb_w, thumb_h},
+    canvas.FillRoundedRect(Rect{pane.Right() - sb_margin - sb_w, thumb_y, sb_w, thumb_h},
                            CornerRadii::Uniform(sb_w / 2), Color{255, 255, 255, 72});
   }
 
@@ -507,12 +515,12 @@ void DeviceInfoPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int 
   // 2. Pinned TopAppBar with scrolled container elevation and collapsed title.
   const float bar_tint_t = std::clamp((collapse_t - 0.55f) / 0.45f, 0.0f, 1.0f);
   const Color scrolled_bar_bg{27, 30, 34, 255};
-  canvas.FillRect(Rect{0, 0, canvas.Width(), pinned_bottom},
+  canvas.FillRect(Rect{pane.x, pane.y, pane.w, pinned_bottom},
                   LerpColor(theme.bg, scrolled_bar_bg, bar_tint_t));
 
   Rect back_bounds{};
   Scaffold::DrawTopBar(canvas, theme, margin_x, margin_y, /*show_back=*/true,
-                       /*back_focused=*/false, &back_bounds);
+                       /*back_focused=*/false, &back_bounds, pane.x);
   if (out_layout) {
     out_layout->back_bounds = back_bounds;
   }

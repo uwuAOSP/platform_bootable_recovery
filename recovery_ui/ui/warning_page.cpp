@@ -202,17 +202,18 @@ void WarningPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int mar
     }
   }
 
-  const int pad_x = std::max(margin_x, canvas.Dp(20));
-  const int usable_w = canvas.Width() - 2 * pad_x;
+  const bool two_col = canvas.IsLandscape();
+  const Rect content_frame = canvas.ContentFrame(margin_x, two_col ? 940.0f : 560.0f, 24.0f);
+  const int col_gap = canvas.Dp(36);
+  const int left_x = content_frame.x;
+  const int left_w = two_col ? ((content_frame.w - col_gap) * 44 / 100) : content_frame.w;
+  const int right_x = two_col ? (left_x + left_w + col_gap) : content_frame.x;
+  const int right_w = two_col ? (content_frame.w - left_w - col_gap) : content_frame.w;
+  const int pad_x = right_x;
+  const int usable_w = right_w;
 
-  // 1. Centered top accent icon on the same horizontal row as the top bar.
-  const int bar_row_h = canvas.Dp(36);
   const Color accent = boot_failure ? Color{255, 183, 77, 255} : theme.danger;
   const Color banner_bg = boot_failure ? Color{62, 44, 22, 255} : theme.tile_reset;
-  const Rect icon_band{0, top_bar_bottom - bar_row_h, canvas.Width(), bar_row_h};
-  canvas.DrawIconCentered(text::Icon::kWarning, icon_band, canvas.Dp(40), accent);
-
-  int y = top_bar_bottom + canvas.Dp(22);
 
   // 2. Display headline.
   std::string headline = boot_failure ? "Can't load Android system" : "Wipe all user data?";
@@ -225,17 +226,39 @@ void WarningPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int mar
     }
   }
 
-  const int title_px = canvas.Dp(28);
+  int y = top_bar_bottom + canvas.Dp(two_col ? 28 : 22);
+  const int title_px = canvas.Dp(two_col ? 30 : 28);
   const int title_h =
       canvas.TextLineHeight(title_px, text::Typeface::kGoogleSansFlex, text::Weight::kMedium);
-  auto title_lines = WrapParagraph(canvas, headline, usable_w, title_px,
-                                   text::Typeface::kGoogleSansFlex, text::Weight::kMedium, 2);
-  for (const auto& line : title_lines) {
-    canvas.DrawText(line, pad_x, y, title_px, text::Typeface::kGoogleSansFlex,
-                    text::Weight::kMedium, theme.brand_title_white);
-    y += title_h + canvas.Dp(3);
+
+  if (two_col) {
+    int ly = y;
+    const int icon_px = canvas.Dp(44);
+    canvas.DrawIconCentered(text::Icon::kWarning, Rect{left_x, ly, icon_px, icon_px}, icon_px,
+                            accent);
+    ly += icon_px + canvas.Dp(18);
+    auto title_lines = WrapParagraph(canvas, headline, left_w, title_px,
+                                     text::Typeface::kGoogleSansFlex, text::Weight::kMedium, 3);
+    for (const auto& line : title_lines) {
+      canvas.DrawText(line, left_x, ly, title_px, text::Typeface::kGoogleSansFlex,
+                      text::Weight::kMedium, theme.brand_title_white);
+      ly += title_h + canvas.Dp(3);
+    }
+  } else {
+    // 1. Centered top accent icon on the same horizontal row as the top bar.
+    const int bar_row_h = canvas.Dp(36);
+    const Rect icon_band{0, top_bar_bottom - bar_row_h, canvas.Width(), bar_row_h};
+    canvas.DrawIconCentered(text::Icon::kWarning, icon_band, canvas.Dp(40), accent);
+
+    auto title_lines = WrapParagraph(canvas, headline, usable_w, title_px,
+                                     text::Typeface::kGoogleSansFlex, text::Weight::kMedium, 2);
+    for (const auto& line : title_lines) {
+      canvas.DrawText(line, pad_x, y, title_px, text::Typeface::kGoogleSansFlex,
+                      text::Weight::kMedium, theme.brand_title_white);
+      y += title_h + canvas.Dp(3);
+    }
+    y += canvas.Dp(16);
   }
-  y += canvas.Dp(16);
 
   // 3. Soft tonal alert banner (no border, icon + bold punchy warning).
   const std::string banner_text =
@@ -377,8 +400,15 @@ void WarningPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int mar
       }
     };
 
-    draw_action(Rect{pad_x, btn0_y, usable_w, btn_h}, top_idx);
-    draw_action(Rect{pad_x, btn1_y, usable_w, btn_h}, bot_idx);
+    if (two_col) {
+      const int half_w = (usable_w - btn_gap) / 2;
+      draw_action(Rect{pad_x, btn1_y, half_w, btn_h}, bot_idx);
+      draw_action(Rect{pad_x + half_w + btn_gap, btn1_y, usable_w - half_w - btn_gap, btn_h},
+                  top_idx);
+    } else {
+      draw_action(Rect{pad_x, btn0_y, usable_w, btn_h}, top_idx);
+      draw_action(Rect{pad_x, btn1_y, usable_w, btn_h}, bot_idx);
+    }
   }
 }
 

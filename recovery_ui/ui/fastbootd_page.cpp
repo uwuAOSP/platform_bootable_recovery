@@ -257,11 +257,12 @@ void FastbootdPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int m
       Scaffold::DrawTopBar(canvas, theme, margin_x, margin_y, /*show_back=*/false,
                            /*back_focused=*/false);
 
-  const int pad_x = std::max(margin_x, canvas.Dp(16));
-  const int usable_w = canvas.Width() - 2 * pad_x;
+  const Rect content_frame = canvas.ContentFrame(margin_x, 620.0f, 16.0f);
+  const int pad_x = content_frame.x;
+  const int usable_w = content_frame.w;
 
   // Brand title: "uwuAOSP" (uwuCLI 3-stop gradient) + "fastbootD" (pure white).
-  int y = top_bar_bottom + canvas.Dp(34);
+  int y = top_bar_bottom + canvas.Dp(canvas.IsLandscape() ? 18 : 34);
   const int title_px = canvas.Dp(26);
   const int title_h =
       canvas.TextLineHeight(title_px, text::Typeface::kGoogleSansFlex, text::Weight::kBold);

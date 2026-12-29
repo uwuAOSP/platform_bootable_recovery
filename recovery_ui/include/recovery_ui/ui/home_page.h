@@ -21,6 +21,11 @@ class HomePage {
   // [6]=Device info.
   static void Draw(Canvas& canvas, const Theme& theme, int margin_x, int margin_y, int selection,
                    std::array<Rect, kCardCount>* out_card_bounds);
+
+  // Draws the persistent 36.36% primary Home rail on the left pane of two-pane tablet layouts,
+  // highlighting |active_index| to reflect the currently open detail page.
+  static void DrawSidebar(Canvas& canvas, const Theme& theme, Rect pane, int margin_y,
+                          int active_index, std::array<Rect, kCardCount>* out_card_bounds);
 };
 
 }  // namespace recovery_ui::ui

@@ -147,8 +147,9 @@ void LogViewerPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int m
                            layout.back_bounds.h, title_px, text::Typeface::kGoogleSansFlex,
                            text::Weight::kBold, theme.brand_title_white);
 
-  const int pad_x = std::max(margin_x, canvas.Dp(14));
-  const int content_w = canvas.Width() - 2 * pad_x;
+  const Rect content_frame = canvas.ContentFrame(margin_x, 960.0f, 14.0f);
+  const int pad_x = content_frame.x;
+  const int content_w = content_frame.w;
 
   // 1. Search bar row right below the top bar.
   const int search_y = top_bar_bottom + canvas.Dp(12);
@@ -167,7 +168,9 @@ void LogViewerPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int m
 
   // Compute bottom region (either VirtualKeyboard when searching, or Page Up / Page Down bar).
   const int bottom_safe = std::max(margin_y / 3, canvas.Dp(10));
-  const int kb_h = std::clamp((canvas.Height() * 30) / 100, canvas.Dp(200), canvas.Dp(265));
+  const int kb_h = canvas.IsLandscape()
+                       ? std::clamp((canvas.Height() * 34) / 100, canvas.Dp(185), canvas.Dp(245))
+                       : std::clamp((canvas.Height() * 30) / 100, canvas.Dp(200), canvas.Dp(265));
   const int nav_h = canvas.Dp(46);
   const int content_top = search_y + search_h + canvas.Dp(10);
   const int content_bot = state.keyboard_open
@@ -359,7 +362,10 @@ void LogViewerPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int m
 
   // 4. Bottom control area: either VirtualKeyboard (when typing search) or Page Up / Page Down.
   if (state.keyboard_open) {
-    const Rect kb_rect{0, canvas.Height() - kb_h - bottom_safe, canvas.Width(), kb_h + bottom_safe};
+    const Rect kb_frame =
+        canvas.IsTablet() ? canvas.ContentFrame(margin_x, 780.0f, 0.0f) : Rect{0, 0, canvas.Width(), canvas.Height()};
+    const Rect kb_rect{kb_frame.x, canvas.Height() - kb_h - bottom_safe, kb_frame.w,
+                       kb_h + bottom_safe};
     keyboard.Draw(canvas, theme, kb_rect, /*show_terminal_bar=*/false);
   } else {
     const int nav_y = layout.content_bounds.Bottom() + canvas.Dp(12);

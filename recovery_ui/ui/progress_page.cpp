@@ -297,49 +297,71 @@ void ProgressPage::DrawSideloadWaiting(Canvas& canvas, const Theme& theme, int m
                                                   /*show_back=*/true,
                                                   /*back_focused=*/selection == -1, &back_bounds);
 
-  const int pad_x = std::max(margin_x, canvas.Dp(24));
-  const int content_w = canvas.Width() - 2 * pad_x;
+  const bool two_col = canvas.IsLandscape();
+  const Rect content_frame = canvas.ContentFrame(margin_x, two_col ? 980.0f : 640.0f, 24.0f);
+  const int col_gap = canvas.Dp(36);
+  const int left_x = content_frame.x;
+  const int left_w = two_col ? ((content_frame.w - col_gap) * 42 / 100) : content_frame.w;
+  const int right_x = two_col ? (left_x + left_w + col_gap) : content_frame.x;
+  const int right_w = two_col ? (content_frame.w - left_w - col_gap) : content_frame.w;
   const bool is_rescue = !headers.empty() && headers[0] == "Rescue mode";
 
-  // Glif Expressive top icon centered on the same row as the back button & battery pill.
-  const int bar_row_h = canvas.Dp(36);
-  const Rect top_icon_row{0, top_bar_bottom - bar_row_h, canvas.Width(), bar_row_h};
-  canvas.DrawIconCentered(text::Icon::kInstall, top_icon_row, canvas.Dp(40), kGlifAccentBlue);
-
-  int y = top_bar_bottom + canvas.Dp(22);
-
   const std::string headline = is_rescue ? "Rescue mode" : "ADB Sideload";
-  const int title_px = canvas.Dp(30);
-  const int title_lh =
-      canvas.TextLineHeight(title_px, text::Typeface::kGoogleSansFlex, text::Weight::kMedium);
-  canvas.DrawText(headline, pad_x, y, title_px, text::Typeface::kGoogleSansFlex,
-                  text::Weight::kMedium, theme.brand_title_white);
-  y += title_lh + canvas.Dp(10);
-
   const std::string subtitle =
       is_rescue
           ? "Connect your device to a computer via USB and send a rescue package."
           : "Connect your device to a computer via USB and send the update package from your host.";
+
+  int y = top_bar_bottom + canvas.Dp(two_col ? 28 : 22);
+  const int title_px = canvas.Dp(two_col ? 32 : 30);
+  const int title_lh =
+      canvas.TextLineHeight(title_px, text::Typeface::kGoogleSansFlex, text::Weight::kMedium);
   const int desc_px = canvas.Dp(14);
   const int desc_lh =
       canvas.TextLineHeight(desc_px, text::Typeface::kGoogleSansFlex, text::Weight::kRegular);
-  for (const auto& line : WrapText(canvas, subtitle, content_w, desc_px,
-                                   text::Typeface::kGoogleSansFlex, text::Weight::kRegular)) {
-    canvas.DrawText(line, pad_x, y, desc_px, text::Typeface::kGoogleSansFlex,
-                    text::Weight::kRegular, theme.text_secondary);
-    y += desc_lh + canvas.Dp(2);
+
+  if (two_col) {
+    int ly = y;
+    const int icon_px = canvas.Dp(44);
+    canvas.DrawIconCentered(text::Icon::kInstall, Rect{left_x, ly, icon_px, icon_px}, icon_px,
+                            kGlifAccentBlue);
+    ly += icon_px + canvas.Dp(18);
+    canvas.DrawText(headline, left_x, ly, title_px, text::Typeface::kGoogleSansFlex,
+                    text::Weight::kMedium, theme.brand_title_white);
+    ly += title_lh + canvas.Dp(12);
+    for (const auto& line : WrapText(canvas, subtitle, left_w, desc_px,
+                                     text::Typeface::kGoogleSansFlex, text::Weight::kRegular)) {
+      canvas.DrawText(line, left_x, ly, desc_px, text::Typeface::kGoogleSansFlex,
+                      text::Weight::kRegular, theme.text_secondary);
+      ly += desc_lh + canvas.Dp(2);
+    }
+  } else {
+    // Glif Expressive top icon centered on the same row as the back button & battery pill.
+    const int bar_row_h = canvas.Dp(36);
+    const Rect top_icon_row{0, top_bar_bottom - bar_row_h, canvas.Width(), bar_row_h};
+    canvas.DrawIconCentered(text::Icon::kInstall, top_icon_row, canvas.Dp(40), kGlifAccentBlue);
+
+    canvas.DrawText(headline, left_x, y, title_px, text::Typeface::kGoogleSansFlex,
+                    text::Weight::kMedium, theme.brand_title_white);
+    y += title_lh + canvas.Dp(10);
+    for (const auto& line : WrapText(canvas, subtitle, left_w, desc_px,
+                                     text::Typeface::kGoogleSansFlex, text::Weight::kRegular)) {
+      canvas.DrawText(line, left_x, y, desc_px, text::Typeface::kGoogleSansFlex,
+                      text::Weight::kRegular, theme.text_secondary);
+      y += desc_lh + canvas.Dp(2);
+    }
+    y += canvas.Dp(18);
   }
-  y += canvas.Dp(18);
 
   // Glif Expressive wavy indeterminate progress bar indicating active waiting state.
   const int bar_h = canvas.Dp(12);
-  DrawWavyLinearProgress(canvas, Rect{pad_x, y, content_w, bar_h}, /*determinate=*/false, 0.0f,
+  DrawWavyLinearProgress(canvas, Rect{right_x, y, right_w, bar_h}, /*determinate=*/false, 0.0f,
                          anim_time_sec, kGlifAccentBlue);
   y += bar_h + canvas.Dp(20);
 
   // Glif command instruction card.
   const int cmd_card_h = canvas.Dp(78);
-  const Rect cmd_card{pad_x, y, content_w, cmd_card_h};
+  const Rect cmd_card{right_x, y, right_w, cmd_card_h};
   canvas.FillRoundedRect(cmd_card, CornerRadii::Uniform(canvas.Dp(18)), kGlifSurfaceCard);
   const int card_px = canvas.Dp(16);
   const int label_px = canvas.Dp(12);
@@ -362,12 +384,16 @@ void ProgressPage::DrawSideloadWaiting(Canvas& canvas, const Theme& theme, int m
   // Bottom Glif action button ("Cancel").
   const int bottom_safe = std::max(margin_y, canvas.Dp(24));
   const int btn_h = canvas.Dp(48);
-  const Rect cancel_rect{pad_x, canvas.Height() - bottom_safe - btn_h, content_w, btn_h};
+  const Rect cancel_rect = two_col
+                               ? Rect{left_x, canvas.Height() - bottom_safe - btn_h,
+                                      std::min(left_w, canvas.Dp(220)), btn_h}
+                               : Rect{right_x, canvas.Height() - bottom_safe - btn_h, right_w,
+                                      btn_h};
 
-  // Live log section occupies the space between command card and bottom action bar.
-  const int log_bot = cancel_rect.y - canvas.Dp(18);
+  // Live log section occupies the space between command card and bottom of viewport / button.
+  const int log_bot = two_col ? (canvas.Height() - bottom_safe) : (cancel_rect.y - canvas.Dp(18));
   if (log_bot - y >= canvas.Dp(88)) {
-    DrawLogSection(canvas, theme, Rect{pad_x, y, content_w, log_bot - y}, "Status log", log_lines);
+    DrawLogSection(canvas, theme, Rect{right_x, y, right_w, log_bot - y}, "Status log", log_lines);
   }
 
   const bool cancel_focused = (selection == 0);
@@ -401,8 +427,13 @@ void ProgressPage::DrawProgress(Canvas& canvas, const Theme& theme, int margin_x
                                                   /*show_back=*/false, /*back_focused=*/false,
                                                   nullptr);
 
-  const int pad_x = std::max(margin_x, canvas.Dp(24));
-  const int content_w = canvas.Width() - 2 * pad_x;
+  const bool two_col = canvas.IsLandscape();
+  const Rect content_frame = canvas.ContentFrame(margin_x, two_col ? 980.0f : 640.0f, 24.0f);
+  const int col_gap = canvas.Dp(36);
+  const int left_x = content_frame.x;
+  const int left_w = two_col ? ((content_frame.w - col_gap) * 42 / 100) : content_frame.w;
+  const int right_x = two_col ? (left_x + left_w + col_gap) : content_frame.x;
+  const int right_w = two_col ? (content_frame.w - left_w - col_gap) : content_frame.w;
 
   text::Icon icon = text::Icon::kInstall;
   Color accent = kGlifAccentBlue;
@@ -424,30 +455,45 @@ void ProgressPage::DrawProgress(Canvas& canvas, const Theme& theme, int margin_x
     headline = "Finishing up...";
   }
 
-  // Glif Expressive top icon centered on the same row as the top bar.
-  const int bar_row_h = canvas.Dp(36);
-  const Rect top_icon_row{0, top_bar_bottom - bar_row_h, canvas.Width(), bar_row_h};
-  canvas.DrawIconCentered(icon, top_icon_row, canvas.Dp(40), accent);
-
-  int y = top_bar_bottom + canvas.Dp(22);
-
-  const int title_px = canvas.Dp(30);
+  int y = top_bar_bottom + canvas.Dp(two_col ? 28 : 22);
+  const int title_px = canvas.Dp(two_col ? 32 : 30);
   const int title_lh =
       canvas.TextLineHeight(title_px, text::Typeface::kGoogleSansFlex, text::Weight::kMedium);
-  canvas.DrawText(headline, pad_x, y, title_px, text::Typeface::kGoogleSansFlex,
-                  text::Weight::kMedium, theme.brand_title_white);
-  y += title_lh + canvas.Dp(10);
-
   const int desc_px = canvas.Dp(14);
   const int desc_lh =
       canvas.TextLineHeight(desc_px, text::Typeface::kGoogleSansFlex, text::Weight::kRegular);
-  for (const auto& line : WrapText(canvas, subtitle, content_w, desc_px,
-                                   text::Typeface::kGoogleSansFlex, text::Weight::kRegular)) {
-    canvas.DrawText(line, pad_x, y, desc_px, text::Typeface::kGoogleSansFlex,
-                    text::Weight::kRegular, theme.text_secondary);
-    y += desc_lh + canvas.Dp(2);
+
+  if (two_col) {
+    int ly = y;
+    const int icon_px = canvas.Dp(44);
+    canvas.DrawIconCentered(icon, Rect{left_x, ly, icon_px, icon_px}, icon_px, accent);
+    ly += icon_px + canvas.Dp(18);
+    canvas.DrawText(headline, left_x, ly, title_px, text::Typeface::kGoogleSansFlex,
+                    text::Weight::kMedium, theme.brand_title_white);
+    ly += title_lh + canvas.Dp(12);
+    for (const auto& line : WrapText(canvas, subtitle, left_w, desc_px,
+                                     text::Typeface::kGoogleSansFlex, text::Weight::kRegular)) {
+      canvas.DrawText(line, left_x, ly, desc_px, text::Typeface::kGoogleSansFlex,
+                      text::Weight::kRegular, theme.text_secondary);
+      ly += desc_lh + canvas.Dp(2);
+    }
+  } else {
+    // Glif Expressive top icon centered on the same row as the top bar.
+    const int bar_row_h = canvas.Dp(36);
+    const Rect top_icon_row{0, top_bar_bottom - bar_row_h, canvas.Width(), bar_row_h};
+    canvas.DrawIconCentered(icon, top_icon_row, canvas.Dp(40), accent);
+
+    canvas.DrawText(headline, left_x, y, title_px, text::Typeface::kGoogleSansFlex,
+                    text::Weight::kMedium, theme.brand_title_white);
+    y += title_lh + canvas.Dp(10);
+    for (const auto& line : WrapText(canvas, subtitle, left_w, desc_px,
+                                     text::Typeface::kGoogleSansFlex, text::Weight::kRegular)) {
+      canvas.DrawText(line, left_x, y, desc_px, text::Typeface::kGoogleSansFlex,
+                      text::Weight::kRegular, theme.text_secondary);
+      y += desc_lh + canvas.Dp(2);
+    }
+    y += canvas.Dp(22);
   }
-  y += canvas.Dp(22);
 
   // Status + percentage row above the M3 linear progress bar.
   const int meta_px = canvas.Dp(13);
@@ -457,7 +503,7 @@ void ProgressPage::DrawProgress(Canvas& canvas, const Theme& theme, int margin_x
   if (state.max_stage > 0 && state.stage >= 0) {
     left_meta = "Step " + std::to_string(state.stage + 1) + " of " + std::to_string(state.max_stage);
   }
-  canvas.DrawText(left_meta, pad_x, y, meta_px, text::Typeface::kGoogleSansFlex,
+  canvas.DrawText(left_meta, right_x, y, meta_px, text::Typeface::kGoogleSansFlex,
                   text::Weight::kBold, theme.text_secondary);
   if (state.determinate) {
     const int pct = std::clamp(static_cast<int>(std::lround(state.fraction * 100.0f)), 0, 100);
@@ -465,21 +511,21 @@ void ProgressPage::DrawProgress(Canvas& canvas, const Theme& theme, int margin_x
     std::snprintf(buf, sizeof(buf), "%d%%", pct);
     const int pct_w =
         canvas.MeasureText(buf, meta_px, text::Typeface::kGoogleSansFlex, text::Weight::kBold);
-    canvas.DrawText(buf, pad_x + content_w - pct_w, y, meta_px, text::Typeface::kGoogleSansFlex,
+    canvas.DrawText(buf, right_x + right_w - pct_w, y, meta_px, text::Typeface::kGoogleSansFlex,
                     text::Weight::kBold, accent);
   }
   y += meta_lh + canvas.Dp(10);
 
   // Material 3 Expressive wavy linear progress bar.
   const int bar_h = canvas.Dp(12);
-  DrawWavyLinearProgress(canvas, Rect{pad_x, y, content_w, bar_h}, state.determinate,
+  DrawWavyLinearProgress(canvas, Rect{right_x, y, right_w, bar_h}, state.determinate,
                          state.fraction, state.anim_time_sec, accent);
   y += bar_h + canvas.Dp(20);
 
   // Live installation logs section fills the rest of the viewport cleanly.
   const int bottom_safe = std::max(margin_y, canvas.Dp(24));
   const int log_h = canvas.Height() - bottom_safe - y;
-  DrawLogSection(canvas, theme, Rect{pad_x, y, content_w, log_h}, "Logs", state.log_lines);
+  DrawLogSection(canvas, theme, Rect{right_x, y, right_w, log_h}, "Logs", state.log_lines);
 }
 
 }  // namespace recovery_ui::ui

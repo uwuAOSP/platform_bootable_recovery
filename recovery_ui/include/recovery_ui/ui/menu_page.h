@@ -41,7 +41,7 @@ class MenuPage {
                    const std::vector<std::string>& headers, const std::vector<std::string>& items,
                    size_t first_visible, int selection, bool show_back,
                    MenuPageLayout* out_layout, const MenuToggleState* toggle_state = nullptr,
-                   float scroll_offset_px = 0.0f);
+                   float scroll_offset_px = 0.0f, Rect pane_bounds = Rect{});
 };
 
 }  // namespace recovery_ui::ui

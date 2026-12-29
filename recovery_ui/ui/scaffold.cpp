@@ -82,14 +82,18 @@ BatteryStatus ReadBatteryStatus() {
 }
 
 int Scaffold::DrawTopBar(Canvas& canvas, const Theme& theme, int margin_x, int margin_top,
-                         bool show_back, bool back_focused, Rect* out_back_bounds) {
-  const int pad_x = std::max(margin_x, canvas.Dp(20));
-  // Clear center display cutout / punch-hole camera below the status-bar safe inset.
-  const int top_y = std::max(margin_top + canvas.Dp(18), canvas.Dp(38));
+                         bool show_back, bool back_focused, Rect* out_back_bounds,
+                         int left_origin_x) {
+  const int pad_x = std::max(margin_x, canvas.Dp(canvas.IsTablet() ? 24 : 20));
+  // Clear center display cutout / punch-hole camera on portrait phones; compact on tablets.
+  const int top_y = canvas.IsLandscape()
+                        ? std::max(margin_top + canvas.Dp(12), canvas.Dp(20))
+                        : std::max(margin_top + canvas.Dp(18), canvas.Dp(38));
   const int bar_h = canvas.Dp(36);
 
   if (show_back) {
-    const Rect back_rect{pad_x, top_y, bar_h, bar_h};
+    const int back_x = (left_origin_x > 0) ? (left_origin_x + canvas.Dp(20)) : pad_x;
+    const Rect back_rect{back_x, top_y, bar_h, bar_h};
     const CornerRadii circle = CornerRadii::Uniform(bar_h / 2);
     canvas.FillRoundedRect(back_rect, circle, theme.surface);
     if (back_focused) {

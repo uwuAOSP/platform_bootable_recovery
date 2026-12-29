@@ -118,26 +118,59 @@ void InstallConfirmPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, 
   const int top_bar_bottom = Scaffold::DrawTopBar(canvas, theme, margin_x, margin_y, show_back,
                                                   /*back_focused=*/selection == -1, &back_bounds);
 
-  // Centered Glif top icon aligned on the same row as the back button & battery pill,
-  // tinted with the Updater app icon's 3-stop uwuAOSP gradient.
-  const int bar_row_h = canvas.Dp(36);
-  const Rect top_icon_row{0, top_bar_bottom - bar_row_h, canvas.Width(), bar_row_h};
-  canvas.DrawIconGradientCentered(text::Icon::kInstall, top_icon_row, canvas.Dp(40),
-                                  theme.brand_gradient_start, theme.brand_gradient_mid,
-                                  theme.brand_gradient_end);
+  const bool two_col = canvas.IsLandscape();
+  const Rect content_frame = canvas.ContentFrame(margin_x, two_col ? 960.0f : 620.0f, 24.0f);
+  const int col_gap = canvas.Dp(36);
+  const int left_x = content_frame.x;
+  const int left_w = two_col ? ((content_frame.w - col_gap) * 44 / 100) : content_frame.w;
+  const int right_x = two_col ? (left_x + left_w + col_gap) : content_frame.x;
+  const int right_w = two_col ? (content_frame.w - left_w - col_gap) : content_frame.w;
 
-  const int pad_x = std::max(margin_x, canvas.Dp(24));
-  const int content_w = canvas.Width() - 2 * pad_x;
+  const int pad_x = right_x;
+  const int content_w = right_w;
 
-  int y = top_bar_bottom + canvas.Dp(22);
+  int y = top_bar_bottom + canvas.Dp(two_col ? 28 : 22);
 
-  // Headline (no subtitle).
-  const int title_px = canvas.Dp(30);
-  const int title_lh =
-      canvas.TextLineHeight(title_px, text::Typeface::kGoogleSansFlex, text::Weight::kMedium);
-  canvas.DrawText("Install this package?", pad_x, y, title_px, text::Typeface::kGoogleSansFlex,
-                  text::Weight::kMedium, theme.brand_title_white);
-  y += title_lh + canvas.Dp(22);
+  if (two_col) {
+    // GlifScaffold two-column landscape: left column holds icon + title + description.
+    int ly = y;
+    const int icon_px = canvas.Dp(44);
+    canvas.DrawIconGradientCentered(text::Icon::kInstall, Rect{left_x, ly, icon_px, icon_px},
+                                    icon_px, theme.brand_gradient_start, theme.brand_gradient_mid,
+                                    theme.brand_gradient_end);
+    ly += icon_px + canvas.Dp(18);
+    const int title_px = canvas.Dp(32);
+    const int title_lh =
+        canvas.TextLineHeight(title_px, text::Typeface::kGoogleSansFlex, text::Weight::kMedium);
+    canvas.DrawText("Install this package?", left_x, ly, title_px, text::Typeface::kGoogleSansFlex,
+                    text::Weight::kMedium, theme.brand_title_white);
+    ly += title_lh + canvas.Dp(12);
+    const int desc_px = canvas.Dp(14);
+    const int desc_lh =
+        canvas.TextLineHeight(desc_px, text::Typeface::kGoogleSansFlex, text::Weight::kRegular);
+    for (const auto& line :
+         WrapChars(canvas, "Review the package details before installing to your device.", left_w,
+                   desc_px, text::Typeface::kGoogleSansFlex, text::Weight::kRegular, 3)) {
+      canvas.DrawText(line, left_x, ly, desc_px, text::Typeface::kGoogleSansFlex,
+                      text::Weight::kRegular, theme.text_secondary);
+      ly += desc_lh + canvas.Dp(3);
+    }
+  } else {
+    // Centered Glif top icon aligned on the same row as the back button & battery pill.
+    const int bar_row_h = canvas.Dp(36);
+    const Rect top_icon_row{0, top_bar_bottom - bar_row_h, canvas.Width(), bar_row_h};
+    canvas.DrawIconGradientCentered(text::Icon::kInstall, top_icon_row, canvas.Dp(40),
+                                    theme.brand_gradient_start, theme.brand_gradient_mid,
+                                    theme.brand_gradient_end);
+
+    // Headline (no subtitle).
+    const int title_px = canvas.Dp(30);
+    const int title_lh =
+        canvas.TextLineHeight(title_px, text::Typeface::kGoogleSansFlex, text::Weight::kMedium);
+    canvas.DrawText("Install this package?", pad_x, y, title_px, text::Typeface::kGoogleSansFlex,
+                    text::Weight::kMedium, theme.brand_title_white);
+    y += title_lh + canvas.Dp(22);
+  }
 
   // Parse package filename + optional metadata ("Path:", "Size:", "Modified:") from headers.
   std::string filename = (headers.size() >= 2) ? headers[1] : "update.zip";

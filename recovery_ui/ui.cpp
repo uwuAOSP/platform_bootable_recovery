@@ -40,6 +40,7 @@
 
 #include "minui/minui.h"
 #include "otautil/sysutil.h"
+#include "recovery_ui/ui/canvas.h"
 
 using namespace std::chrono_literals;
 
@@ -318,7 +319,7 @@ void RecoveryUI::OnTouchPress() {
   // AOSP Edge Back gesture trigger zone: ~24dp from left or right screen edge.
   const int fb_w = std::max(1, gr_fb_width_real());
   const int fb_h = std::max(1, gr_fb_height_real());
-  const float dp = static_cast<float>(std::min(fb_w, fb_h)) / 380.0f;
+  const float dp = recovery_ui::ui::Canvas::ComputeScale(fb_w, fb_h);
   const int edge_zone = std::max(24, static_cast<int>(24.0f * dp));
   edge_back_active_ = false;
   edge_back_triggered_ = false;
@@ -354,7 +355,7 @@ void RecoveryUI::OnTouchTrack() {
     const int screen_y = TouchScreenY(touch_pos_);
     const int fb_w = std::max(1, gr_fb_width_real());
     const int fb_h = std::max(1, gr_fb_height_real());
-    const float dp = static_cast<float>(std::min(fb_w, fb_h)) / 380.0f;
+    const float dp = recovery_ui::ui::Canvas::ComputeScale(fb_w, fb_h);
     const int touch_slop = std::max(16, static_cast<int>(9.0f * dp));
     const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                                std::chrono::steady_clock::now().time_since_epoch())

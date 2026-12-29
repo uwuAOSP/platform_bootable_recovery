@@ -601,14 +601,19 @@ void TerminalPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int ma
                            back_bounds.h, title_px, text::Typeface::kGoogleSansFlex,
                            text::Weight::kBold, theme.brand_title_white);
 
-  const int pad_x = std::max(margin_x, canvas.Dp(12));
+  const Rect content_frame = canvas.ContentFrame(margin_x, 1080.0f, 12.0f);
   const int bottom_safe = std::max(margin_y / 3, canvas.Dp(8));
-  const int kb_h = std::clamp((canvas.Height() * 40) / 100, canvas.Dp(265), canvas.Dp(355));
-  const Rect kb_rect{0, canvas.Height() - kb_h - bottom_safe, canvas.Width(), kb_h + bottom_safe};
+  const int kb_h = canvas.IsLandscape()
+                       ? std::clamp((canvas.Height() * 40) / 100, canvas.Dp(225), canvas.Dp(290))
+                       : std::clamp((canvas.Height() * 40) / 100, canvas.Dp(265), canvas.Dp(355));
+  const Rect kb_frame =
+      canvas.IsTablet() ? canvas.ContentFrame(margin_x, 860.0f, 0.0f) : Rect{0, 0, canvas.Width(), canvas.Height()};
+  const Rect kb_rect{kb_frame.x, canvas.Height() - kb_h - bottom_safe, kb_frame.w,
+                     kb_h + bottom_safe};
 
   const int out_top = top_bar_bottom + canvas.Dp(12);
   const int out_bot = kb_rect.y - canvas.Dp(8);
-  const Rect out_rect{pad_x, out_top, canvas.Width() - 2 * pad_x, std::max(1, out_bot - out_top)};
+  const Rect out_rect{content_frame.x, out_top, content_frame.w, std::max(1, out_bot - out_top)};
   const CornerRadii out_radii = CornerRadii::Uniform(canvas.Dp(18));
 
   canvas.FillRoundedRect(out_rect, out_radii, kTermSurfaceBg);
