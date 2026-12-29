@@ -144,8 +144,12 @@ std::shared_ptr<CachedMask> GetTextMask(std::string_view text, int pixel_size,
   key.append("T:");
   key.append(std::to_string(pixel_size));
   key.push_back(':');
-  key.push_back(typeface == text::Typeface::kOutfit ? 'O' : 'G');
-  key.push_back(weight == text::Weight::kBold ? 'B' : 'R');
+  key.push_back(typeface == text::Typeface::kOutfit
+                    ? 'O'
+                    : (typeface == text::Typeface::kJetBrainsMono ? 'J' : 'G'));
+  key.push_back(weight == text::Weight::kBold
+                    ? 'B'
+                    : (weight == text::Weight::kMedium ? 'M' : 'R'));
   key.push_back(':');
   key.append(text);
 

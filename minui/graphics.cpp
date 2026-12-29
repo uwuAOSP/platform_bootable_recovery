@@ -42,7 +42,11 @@ static int overscan_offset_y = 0;
 
 static uint32_t gr_current = ~0;
 
-// gr_draw is owned by backends.
+// gr_hw_draw is owned by backends (often uncached/WC DRM dumb buffer).
+// gr_shadow is a CPU-cached RAM back-buffer so alpha-blending and frame captures avoid slow
+// uncached framebuffer reads; gr_flip() performs a single sequential write-only memcpy to hardware.
+static GRSurface* gr_hw_draw = nullptr;
+static std::unique_ptr<GRSurface> gr_shadow;
 static GRSurface* gr_draw = nullptr;
 static GRRotation rotation = GRRotation::NONE;
 static GRRotation touch_rotation = GRRotation::NONE;
@@ -412,8 +416,28 @@ int gr_init_font(const char* name, GRFont** dest) {
   return 0;
 }
 
+static void EnsureShadowSurface() {
+  if (!gr_hw_draw) {
+    gr_draw = nullptr;
+    return;
+  }
+  if (!gr_shadow || gr_shadow->width != gr_hw_draw->width ||
+      gr_shadow->height != gr_hw_draw->height || gr_shadow->row_bytes != gr_hw_draw->row_bytes ||
+      gr_shadow->pixel_bytes != gr_hw_draw->pixel_bytes) {
+    gr_shadow = GRSurface::Create(gr_hw_draw->width, gr_hw_draw->height, gr_hw_draw->row_bytes,
+                                  gr_hw_draw->pixel_bytes);
+  }
+  gr_draw = gr_shadow ? gr_shadow.get() : gr_hw_draw;
+}
+
 void gr_flip() {
-  gr_draw = gr_backend->Flip();
+  if (gr_shadow && gr_hw_draw && gr_hw_draw->data()) {
+    const size_t bytes =
+        std::min(gr_shadow->data_size(), gr_hw_draw->height * gr_hw_draw->row_bytes);
+    memcpy(gr_hw_draw->data(), gr_shadow->data(), bytes);
+  }
+  gr_hw_draw = gr_backend->Flip();
+  EnsureShadowSurface();
 }
 
 std::unique_ptr<GRSurface> gr_capture_frame() {
@@ -526,14 +550,15 @@ int gr_init(std::initializer_list<GraphicsBackend> backends) {
       printf("gr_init: minui_backend %d is a nullptr\n", backend);
       continue;
     }
-    gr_draw = minui_backend->Init();
-    if (gr_draw) break;
+    gr_hw_draw = minui_backend->Init();
+    if (gr_hw_draw) break;
   }
 
-  if (!gr_draw) {
+  if (!gr_hw_draw) {
     return -1;
   }
 
+  EnsureShadowSurface();
   gr_backend = minui_backend.release();
 
   int overscan_percent = android::base::GetIntProperty("ro.minui.overscan_percent", 0);
@@ -584,6 +609,10 @@ int gr_init(std::initializer_list<GraphicsBackend> backends) {
 }
 
 void gr_exit() {
+  gr_shadow.reset();
+  gr_hw_draw = nullptr;
+  gr_draw = nullptr;
+
   delete gr_backend;
   gr_backend = nullptr;
 
