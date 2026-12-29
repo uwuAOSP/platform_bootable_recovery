@@ -699,7 +699,6 @@ void RecoveryUI::EnqueueKey(int key_code) {
 }
 
 void RecoveryUI::EnqueueTouch(const Point& pos) {
-  LOG(INFO) << "EnqueueTouch: pos=(" << pos.x() << "," << pos.y() << ")";
   std::lock_guard<std::mutex> lg(event_queue_mutex);
   const int queue_max = sizeof(event_queue) / sizeof(event_queue[0]);
   if (event_queue_len < queue_max) {

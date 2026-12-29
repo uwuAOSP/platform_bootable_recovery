@@ -2598,12 +2598,8 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
   if (menu_) {
     if (menu_->IsMain() && menu_->ItemsCount() == recovery_ui::ui::HomePage::kCardCount &&
         !fastbootd_logo_enabled_) {
-      LOG(INFO) << "Home touch: point=(" << point.x() << "," << point.y()
-                << ") screen=" << ScreenWidth() << "x" << ScreenHeight()
-                << " rot=" << static_cast<int>(gr_touch_rotation());
       for (size_t i = 0; i < home_card_bounds_.size(); ++i) {
         if (home_card_bounds_[i].Contains(point.x(), point.y())) {
-          LOG(INFO) << "Home touch hit card " << i;
           recovery_ui::ui::Haptics::Perform(i == 5 ? recovery_ui::ui::HapticEffect::kHeavyClick
                                                    : recovery_ui::ui::HapticEffect::kClick);
           int old_sel = menu_->selection();
