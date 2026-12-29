@@ -1028,9 +1028,10 @@ void ScreenRecoveryUI::DrawFastbootdPageLocked(TextMenu* text_menu) {
     items.push_back(text_menu->TextItem(i));
   }
   recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+  fastbootd_progress_.anim_time_sec = SteadyAnimSeconds();
   recovery_ui::ui::FastbootdPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
                                        margin_height_, title_lines_, items, text_menu->selection(),
-                                       &menu_page_layout_);
+                                       &menu_page_layout_, &fastbootd_progress_);
   text_menu->SetMaxDisplayItems(items.size());
 }
 
@@ -1598,6 +1599,40 @@ void ScreenRecoveryUI::ProgressThreadLoop() {
           progress = p;
           redraw = true;
         }
+      }
+
+      // Poll live fastbootd [FBD] telemetry from /dev/kmsg while in fastbootD mode.
+      if (fastbootd_logo_enabled_) {
+        if (fastbootd_kmsg_fd_ < 0) {
+          fastbootd_progress_ = {};
+          fastbootd_kmsg_fd_ = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+          if (fastbootd_kmsg_fd_ >= 0) {
+            lseek(fastbootd_kmsg_fd_, 0, SEEK_END);
+          }
+        }
+        bool fbd_changed = false;
+        if (fastbootd_kmsg_fd_ >= 0) {
+          char kbuf[512];
+          for (int i = 0; i < 64; ++i) {
+            ssize_t r = read(fastbootd_kmsg_fd_, kbuf, sizeof(kbuf) - 1);
+            if (r <= 0) {
+              if (r < 0 && errno == EPIPE) continue;
+              break;
+            }
+            kbuf[r] = '\0';
+            if (recovery_ui::ui::FastbootdPage::ParseKmsgLine(
+                    std::string_view(kbuf, static_cast<size_t>(r)), &fastbootd_progress_)) {
+              fbd_changed = true;
+            }
+          }
+        }
+        if (fbd_changed || fastbootd_progress_.IsAnimating()) {
+          wavy_active = true;
+        }
+      } else if (fastbootd_kmsg_fd_ >= 0) {
+        close(fastbootd_kmsg_fd_);
+        fastbootd_kmsg_fd_ = -1;
+        fastbootd_progress_ = {};
       }
 
       // Animate wavy progress bar on Glif installing / erasing / sideload screens

@@ -27,6 +27,7 @@
 #include <thread>
 #include <vector>
 
+#include "recovery_ui/ui/fastbootd_page.h"
 #include "recovery_ui/ui/menu_page.h"
 #include "recovery_ui/ui/theme.h"
 #include "ui.h"
@@ -597,6 +598,8 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   std::unique_ptr<GRSurface> last_page_frame_;
   std::unique_ptr<GRSurface> underlying_page_frame_;
   bool next_transition_pop_ = false;
+  recovery_ui::ui::FastbootdProgress fastbootd_progress_{};
+  int fastbootd_kmsg_fd_ = -1;
 
   // Display the background texts for "erasing", "error", "no_command" and "installing" for the
   // selected locale.
