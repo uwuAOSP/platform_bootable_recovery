@@ -256,10 +256,7 @@ cc_binary {
 
 filegroup {
     name: "res-testdata",
-
-    srcs: [
-        "res-*/images/*_text.png",
-    ],
+    srcs: [],
 }
 
 // recovery_deps: A phony target that's depended on by `recovery`, which
