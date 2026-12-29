@@ -283,7 +283,7 @@ void LogViewerPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int m
   const int query_px = canvas.Dp(13);
   canvas.PushClip(Rect{qx, search_y, std::max(1, query_right - qx), search_h});
   if (state.query.empty()) {
-    canvas.DrawTextCenteredY("Search logs...", qx, search_y, search_h, query_px,
+    canvas.DrawTextCenteredY("Search for...", qx, search_y, search_h, query_px,
                              text::Typeface::kGoogleSansFlex, text::Weight::kRegular,
                              theme.text_secondary);
   } else {
