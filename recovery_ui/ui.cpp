@@ -332,6 +332,20 @@ void RecoveryUI::OnTouchPress() {
   } else {
     edge_back_candidate_ = false;
   }
+
+  // Stationary long-press auto-repeat (380ms initial delay, 110ms repeat) for pagination buttons.
+  const uint64_t seq = ++touch_press_seq_;
+  touch_hold_active_.store(true);
+  touch_hold_fired_.store(false);
+  const Point hold_pos = touch_pos_;
+  std::thread([this, seq, hold_pos]() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(380));
+    while (touch_hold_active_.load() && touch_press_seq_.load() == seq) {
+      touch_hold_fired_.store(true);
+      EnqueueTouchHold(hold_pos);
+      std::this_thread::sleep_for(std::chrono::milliseconds(110));
+    }
+  }).detach();
 }
 
 void RecoveryUI::OnTouchTrack() {
@@ -353,6 +367,7 @@ void RecoveryUI::OnTouchTrack() {
       const int abs_dy = std::abs(screen_y - touch_start_screen_y_);
       if (!edge_back_active_ && inward_dx >= touch_slop && inward_dx > abs_dy) {
         edge_back_active_ = true;
+        touch_hold_active_.store(false);
       }
       if (edge_back_active_) {
         const int pull = std::max(0, inward_dx);
@@ -374,6 +389,7 @@ void RecoveryUI::OnTouchTrack() {
 
     if (!touch_dragging_ && std::abs(screen_y - touch_start_screen_y_) >= touch_slop) {
       edge_back_candidate_ = false;
+      touch_hold_active_.store(false);
       touch_dragging_ = true;
       touch_drag_prev_y_ = screen_y;
       touch_last_ns_ = now_ns;
@@ -395,6 +411,7 @@ void RecoveryUI::OnTouchTrack() {
 }
 
 void RecoveryUI::OnTouchRelease() {
+  touch_hold_active_.store(false);
   // Allow turning on text mode with any swipe, if bootloader has set a bootreason of recovery_ui.
   if (is_bootreason_recovery_ui_ && !IsTextVisible()) {
     ShowText(true);
@@ -426,6 +443,11 @@ void RecoveryUI::OnTouchRelease() {
   if (touch_dragging_) {
     touch_dragging_ = false;
     EnqueueTouchDragEnd(static_cast<int>(std::clamp(touch_vel_y_, -6000.0f, 6000.0f)));
+    return;
+  }
+
+  // Long-press already handled via TOUCH_HOLD repeats; suppress trailing tap.
+  if (touch_hold_fired_.exchange(false)) {
     return;
   }
 
@@ -732,6 +754,18 @@ void RecoveryUI::EnqueueEdgeBackEnd(int triggered, int touch_y) {
   if (event_queue_len < queue_max) {
     event_queue[event_queue_len++] =
         InputEvent(EventType::EDGE_BACK_END, Point(triggered, touch_y));
+    event_queue_cond.notify_one();
+  }
+}
+
+void RecoveryUI::EnqueueTouchHold(const Point& pos) {
+  std::lock_guard<std::mutex> lg(event_queue_mutex);
+  if (event_queue_len > 0 && event_queue[event_queue_len - 1].type() == EventType::TOUCH_HOLD) {
+    return;  // Avoid queueing stale repeats if UI is busy.
+  }
+  const int queue_max = sizeof(event_queue) / sizeof(event_queue[0]);
+  if (event_queue_len < queue_max) {
+    event_queue[event_queue_len++] = InputEvent(EventType::TOUCH_HOLD, pos);
     event_queue_cond.notify_one();
   }
 }

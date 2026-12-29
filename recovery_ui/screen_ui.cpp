@@ -2133,6 +2133,44 @@ void ScreenRecoveryUI::ShowFile(const std::string& filename) {
         state.top_visual_line = std::min(layout.max_top_line, state.top_visual_line + 4);
         redraw_viewer();
       }
+    } else if (evt.type() == EventType::TOUCH_HOLD) {
+      if (!state.keyboard_open) {
+        Point p = evt.pos();
+        Point point;
+        const auto scaleX = static_cast<double>(p.x()) / ScreenWidth();
+        const auto scaleY = static_cast<double>(p.y()) / ScreenHeight();
+        switch (gr_touch_rotation()) {
+          case GRRotation::NONE:
+            point.x(ScreenWidth() * scaleX);
+            point.y(ScreenHeight() * scaleY);
+            break;
+          case GRRotation::RIGHT:
+            point.x(ScreenWidth() * scaleY);
+            point.y(ScreenHeight() - (ScreenHeight() * scaleX));
+            break;
+          case GRRotation::DOWN:
+            point.x(ScreenWidth() - (ScreenWidth() * scaleX));
+            point.y(ScreenHeight() - (ScreenHeight() * scaleY));
+            break;
+          case GRRotation::LEFT:
+            point.x(ScreenWidth() - (ScreenWidth() * scaleY));
+            point.y(ScreenHeight() * scaleX);
+            break;
+        }
+        point.x(point.x() - gr_overscan_offset_x());
+        point.y(point.y() - gr_overscan_offset_y());
+        const int step = std::max(1, layout.visible_rows - 2);
+        if (layout.page_up_bounds.Contains(point.x(), point.y()) && state.top_visual_line > 0) {
+          recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kTick);
+          state.top_visual_line = std::max(0, state.top_visual_line - step);
+          redraw_viewer();
+        } else if (layout.page_down_bounds.Contains(point.x(), point.y()) &&
+                   state.top_visual_line < layout.max_top_line) {
+          recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kTick);
+          state.top_visual_line = std::min(layout.max_top_line, state.top_visual_line + step);
+          redraw_viewer();
+        }
+      }
     } else if (evt.type() == EventType::TOUCH_DRAG) {
       const int row_px = std::max(12, layout.content_bounds.h / std::max(1, layout.visible_rows));
       const int dlines = -evt.pos().y() / std::max(1, row_px / 2);
