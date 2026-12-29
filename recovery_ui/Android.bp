@@ -76,8 +76,6 @@ cc_library {
         "ui/virtual_keyboard.cpp",
         "ui/warning_page.cpp",
         "ui/widgets.cpp",
-        "vr_ui.cpp",
-        "wear_ui.cpp",
     ],
 
     export_include_dirs: ["include"],
@@ -112,38 +110,6 @@ cc_library_static {
 
     srcs: [
         "default_device.cpp",
-    ],
-
-    export_include_dirs: ["include"],
-}
-
-// The default wear device that uses WearRecoveryUI.
-cc_library_static {
-    name: "librecovery_ui_wear",
-    recovery_available: true,
-
-    defaults: [
-        "recovery_defaults",
-    ],
-
-    srcs: [
-        "wear_device.cpp",
-    ],
-
-    export_include_dirs: ["include"],
-}
-
-// The default VR device that uses VrRecoveryUI.
-cc_library_static {
-    name: "librecovery_ui_vr",
-    recovery_available: true,
-
-    defaults: [
-        "recovery_defaults",
-    ],
-
-    srcs: [
-        "vr_device.cpp",
     ],
 
     export_include_dirs: ["include"],

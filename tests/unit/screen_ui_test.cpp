@@ -230,53 +230,6 @@ TEST_F(ScreenUITest, WearMenuSelectItemsOverflow) {
   ASSERT_EQ(3u, menu.MenuEnd());
 }
 
-TEST_F(ScreenUITest, GraphicMenuSelection) {
-  auto image = GRSurface::Create(50, 50, 50, 1);
-  auto header = image->Clone();
-  std::vector<const GRSurface*> items = {
-    image.get(),
-    image.get(),
-    image.get(),
-  };
-  GraphicMenu menu(header.get(), items, 0, draw_funcs_);
-
-  ASSERT_EQ(0, menu.selection());
-
-  int sel = 0;
-  for (int i = 0; i < 3; i++) {
-    sel = menu.Select(++sel);
-    ASSERT_EQ((i + 1) % 3, sel);
-    ASSERT_EQ(sel, menu.selection());
-  }
-
-  sel = 0;
-  for (int i = 0; i < 3; i++) {
-    sel = menu.Select(--sel);
-    ASSERT_EQ(2 - i, sel);
-    ASSERT_EQ(sel, menu.selection());
-  }
-}
-
-TEST_F(ScreenUITest, GraphicMenuValidate) {
-  auto image = GRSurface::Create(50, 50, 50, 1);
-  auto header = image->Clone();
-  std::vector<const GRSurface*> items = {
-    image.get(),
-    image.get(),
-    image.get(),
-  };
-
-  ASSERT_TRUE(GraphicMenu::Validate(200, 200, header.get(), items));
-
-  // Menu exceeds the horizontal boundary.
-  auto wide_surface = GRSurface::Create(300, 50, 300, 1);
-  ASSERT_FALSE(GraphicMenu::Validate(299, 200, wide_surface.get(), items));
-
-  // Menu exceeds the vertical boundary.
-  items.emplace_back(image.get());
-  ASSERT_FALSE(GraphicMenu::Validate(200, 249, header.get(), items));
-}
-
 static constexpr int kMagicAction = 101;
 
 enum class KeyCode : int {
@@ -309,10 +262,6 @@ class TestableScreenRecoveryUI : public ScreenRecoveryUI {
 
  private:
   FRIEND_TEST(DISABLED_ScreenRecoveryUITest, Init);
-  FRIEND_TEST(DISABLED_ScreenRecoveryUITest, RtlLocale);
-  FRIEND_TEST(DISABLED_ScreenRecoveryUITest, RtlLocaleWithSuffix);
-  FRIEND_TEST(DISABLED_ScreenRecoveryUITest, LoadAnimation);
-  FRIEND_TEST(DISABLED_ScreenRecoveryUITest, LoadAnimation_MissingAnimation);
 
   std::vector<KeyCode> key_buffer_;
   size_t key_buffer_index_;
@@ -377,7 +326,6 @@ TEST_F(DISABLED_ScreenRecoveryUITest, Init) {
 
   ASSERT_TRUE(ui_->Init(kTestLocale));
   ASSERT_EQ(kTestLocale, ui_->GetLocale());
-  ASSERT_FALSE(ui_->rtl_locale_);
   ASSERT_FALSE(ui_->IsTextVisible());
   ASSERT_FALSE(ui_->WasTextEverVisible());
 }
@@ -399,20 +347,6 @@ TEST_F(DISABLED_ScreenRecoveryUITest, ShowText) {
   ui_->ShowText(false);
   ASSERT_FALSE(ui_->IsTextVisible());
   ASSERT_TRUE(ui_->WasTextEverVisible());
-}
-
-TEST_F(DISABLED_ScreenRecoveryUITest, RtlLocale) {
-  RETURN_IF_NO_GRAPHICS;
-
-  ASSERT_TRUE(ui_->Init(kTestRtlLocale));
-  ASSERT_TRUE(ui_->rtl_locale_);
-}
-
-TEST_F(DISABLED_ScreenRecoveryUITest, RtlLocaleWithSuffix) {
-  RETURN_IF_NO_GRAPHICS;
-
-  ASSERT_TRUE(ui_->Init(kTestRtlLocaleWithSuffix));
-  ASSERT_TRUE(ui_->rtl_locale_);
 }
 
 TEST_F(DISABLED_ScreenRecoveryUITest, ShowMenu) {
@@ -515,48 +449,6 @@ TEST_F(DISABLED_ScreenRecoveryUITest, ShowMenuWithInterrupt) {
             ui_->ShowMenu(HEADERS, ITEMS, 0, true,
                           std::bind(&TestableScreenRecoveryUI::KeyHandler, ui_.get(),
                                     std::placeholders::_1, std::placeholders::_2)));
-}
-
-TEST_F(DISABLED_ScreenRecoveryUITest, LoadAnimation) {
-  RETURN_IF_NO_GRAPHICS;
-
-  ASSERT_TRUE(ui_->Init(kTestLocale));
-  // Make a few copies of loop00000.png from testdata.
-  std::string image_data;
-  ASSERT_TRUE(android::base::ReadFileToString(testdata_dir_ + "/loop00000.png", &image_data));
-
-  std::vector<std::string> tempfiles;
-  TemporaryDir resource_dir;
-  for (const auto& name : { "00002", "00100", "00050" }) {
-    tempfiles.push_back(android::base::StringPrintf("%s/loop%s.png", resource_dir.path, name));
-    ASSERT_TRUE(android::base::WriteStringToFile(image_data, tempfiles.back()));
-  }
-  for (const auto& name : { "00", "01" }) {
-    tempfiles.push_back(android::base::StringPrintf("%s/intro%s.png", resource_dir.path, name));
-    ASSERT_TRUE(android::base::WriteStringToFile(image_data, tempfiles.back()));
-  }
-  Paths::Get().set_resource_dir(resource_dir.path);
-
-  ui_->LoadAnimation();
-
-  ASSERT_EQ(2u, ui_->intro_frames_.size());
-  ASSERT_EQ(3u, ui_->loop_frames_.size());
-
-  for (const auto& name : tempfiles) {
-    ASSERT_EQ(0, unlink(name.c_str()));
-  }
-}
-
-TEST_F(DISABLED_ScreenRecoveryUITest, LoadAnimation_MissingAnimation) {
-  RETURN_IF_NO_GRAPHICS;
-
-  ASSERT_TRUE(ui_->Init(kTestLocale));
-  // We need a dir that doesn't contain any animation. However, using TemporaryDir will give
-  // leftovers since this is a death test where TemporaryDir::~TemporaryDir() won't be called.
-  Paths::Get().set_resource_dir("/proc/self");
-
-  ::testing::FLAGS_gtest_death_test_style = "threadsafe";
-  ASSERT_EXIT(ui_->LoadAnimation(), ::testing::KilledBySignal(SIGABRT), "");
 }
 
 #undef RETURN_IF_NO_GRAPHICS

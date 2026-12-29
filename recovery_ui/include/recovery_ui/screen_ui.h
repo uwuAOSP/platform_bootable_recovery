@@ -227,45 +227,6 @@ class TextMenu : public Menu {
   int char_height_;
 };
 
-// This class uses GRSurface's as the menu header and items.
-class GraphicMenu : public Menu {
- public:
-  // Constructs a Menu instance with the given |headers|, |items| and properties. Sets the initial
-  // selection to |initial_selection|. |headers| and |items| will be made local copies.
-  GraphicMenu(const GRSurface* graphic_headers, const std::vector<const GRSurface*>& graphic_items,
-              size_t initial_selection, const DrawInterface& draw_funcs);
-  virtual ~GraphicMenu();
-
-  int Select(int sel) override;
-  int SelectVisible(int sel) override {
-    return Select(sel);
-  }
-  int Scroll(int updown __unused) override {
-    return selection_;
-  };
-  int DrawHeader(int x, int y) const override;
-  int DrawItems(int x, int y, int screen_width, bool long_press) const override;
-  size_t ItemsCount() const override;
-  bool IsMain() const override {
-    return true;
-  }
-  void SetMenuHeight(int height __unused) override {}
-
-  // Checks if all the header and items are valid GRSurface's; and that they can fit in the area
-  // defined by |max_width| and |max_height|.
-  static bool Validate(size_t max_width, size_t max_height, const GRSurface* graphic_headers,
-                       const std::vector<const GRSurface*>& graphic_items);
-
-  // Returns true if |surface| fits on the screen with a vertical offset |y|.
-  static bool ValidateGraphicSurface(size_t max_width, size_t max_height, int y,
-                                     const GRSurface* surface);
-
- private:
-  // Menu headers and items in graphic icons. These are the copies owned by the class instance.
-  std::unique_ptr<GRSurface> graphic_headers_;
-  std::vector<std::unique_ptr<GRSurface>> graphic_items_;
-};
-
 class MenuDrawFunctions : public DrawInterface {
  public:
   MenuDrawFunctions(const DrawInterface& wrappee);
@@ -358,9 +319,6 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
 
   void Redraw();
 
-  // Checks the background text image, for debugging purpose. It iterates the locales embedded in
-  // the on-device resource files and shows the localized text, for manual inspection.
-  void CheckBackgroundTextImages();
   void CheckFontsAndIcons();
   void RunTerminal();
   void ShowDeviceInfo();
@@ -409,17 +367,6 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
 
   virtual bool InitTextParams();
 
-  virtual bool LoadWipeDataMenuText();
-
-  // Creates a GraphicMenu with |graphic_header| and |graphic_items|. If the GraphicMenu isn't
-  // valid or it doesn't fit on the screen; falls back to create a TextMenu instead. If succeeds,
-  // returns a unique pointer to the created menu; otherwise returns nullptr.
-  virtual std::unique_ptr<Menu> CreateMenu(const GRSurface* graphic_header,
-                                           const std::vector<const GRSurface*>& graphic_items,
-                                           const std::vector<std::string>& text_headers,
-                                           const std::vector<std::string>& text_items,
-                                           size_t initial_selection) const;
-
   // Creates a TextMenu with |text_headers| and |text_items|; and sets the menu selection to
   // |initial_selection|.
   virtual std::unique_ptr<Menu> CreateMenu(const std::vector<std::string>& text_headers,
@@ -437,36 +384,18 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   virtual int SelectMenu(const Point& point);
   virtual int ScrollMenu(int updown);
 
-  // Returns the help message displayed on top of the menu.
-  virtual std::vector<std::string> GetMenuHelpMessage() const;
-
-  virtual void draw_background_locked();
-  virtual void draw_battery_capacity_locked();
-  virtual void draw_foreground_locked();
   virtual void draw_screen_locked();
-  virtual void draw_menu_and_text_buffer_locked(const std::vector<std::string>& help_message);
   virtual void update_screen_locked();
   virtual void update_progress_locked();
-
-  const GRSurface* GetCurrentFrame() const;
-  const GRSurface* GetCurrentText() const;
 
   void BattMonitorThreadLoop();
   void ProgressThreadLoop();
 
-  virtual void ShowFile(FILE*);
   virtual void PrintV(const char*, bool, va_list);
   void PutChar(char);
   void ClearText();
 
-  virtual void LoadAnimation();
-  std::unique_ptr<GRSurface> LoadBitmap(const std::string& filename);
-  std::unique_ptr<GRSurface> LoadLocalizedBitmap(const std::string& filename);
-
   int PixelsFromDp(int dp) const;
-  virtual int GetAnimationBaseline() const;
-  virtual int GetProgressBaseline() const;
-  virtual int GetTextBaseline() const;
 
   // Returns pixel width of draw buffer.
   virtual int ScreenWidth() const;
@@ -497,26 +426,6 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
 
   std::unique_ptr<MenuDrawFunctions> menu_draw_funcs_;
 
-  // The layout to use.
-  int layout_;
-
-  // The images that contain localized texts.
-  std::unique_ptr<GRSurface> erasing_text_;
-  std::unique_ptr<GRSurface> error_text_;
-  std::unique_ptr<GRSurface> installing_text_;
-  std::unique_ptr<GRSurface> no_command_text_;
-
-  // Localized text images for the wipe data menu.
-  std::unique_ptr<GRSurface> cancel_wipe_data_text_;
-  std::unique_ptr<GRSurface> factory_data_reset_text_;
-  std::unique_ptr<GRSurface> try_again_text_;
-  std::unique_ptr<GRSurface> wipe_data_confirmation_text_;
-  std::unique_ptr<GRSurface> wipe_data_menu_header_text_;
-
-  std::unique_ptr<GRSurface> lineage_logo_;
-  std::unique_ptr<GRSurface> back_icon_;
-  std::unique_ptr<GRSurface> back_icon_sel_;
-  std::unique_ptr<GRSurface> fastbootd_logo_;
   std::array<recovery_ui::ui::Rect, 7> home_card_bounds_{};
   recovery_ui::ui::MenuPageLayout menu_page_layout_{};
   recovery_ui::ui::MenuToggleState menu_toggle_state_{};
@@ -524,28 +433,12 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   bool menu_toggle_anim_pending_ = false;
   float menu_scroll_y_ = 0.0f;
 
-  // current_icon_ points to one of the frames in intro_frames_ or loop_frames_, indexed by
-  // current_frame_, or error_icon_.
   Icon current_icon_;
-  std::unique_ptr<GRSurface> error_icon_;
-  std::vector<std::unique_ptr<GRSurface>> intro_frames_;
-  std::vector<std::unique_ptr<GRSurface>> loop_frames_;
-  size_t current_frame_;
-  bool intro_done_;
-
-  // progress_bar and stage_marker images.
-  std::unique_ptr<GRSurface> progress_bar_empty_;
-  std::unique_ptr<GRSurface> progress_bar_fill_;
-  std::unique_ptr<GRSurface> stage_marker_empty_;
-  std::unique_ptr<GRSurface> stage_marker_fill_;
 
   ProgressType progressBarType;
 
   float progressScopeStart, progressScopeSize, progress;
   double progressScopeTime, progressScopeDuration;
-
-  // true when both graphics pages are the same (except for the progress bar).
-  bool pagesIdentical;
 
   size_t text_cols_, text_rows_;
 
@@ -559,10 +452,6 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   std::vector<std::string> title_lines_;
 
   std::unique_ptr<Menu> menu_;
-  int menu_start_y_;
-
-  // An alternate text screen, swapped with 'text_' when we're viewing a log file.
-  char** file_viewer_text_;
 
   std::thread progress_thread_;
   std::atomic<bool> progress_thread_stopped_{ false };
@@ -576,7 +465,6 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
 
   // The locale that's used to show the rendered texts.
   std::string locale_;
-  bool rtl_locale_;
 
   std::mutex updateMutex;
 
@@ -600,11 +488,6 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   bool next_transition_pop_ = false;
   recovery_ui::ui::FastbootdProgress fastbootd_progress_{};
   int fastbootd_kmsg_fd_ = -1;
-
-  // Display the background texts for "erasing", "error", "no_command" and "installing" for the
-  // selected locale.
-  void SelectAndShowBackgroundText(const std::vector<std::string>& locales_entries, size_t sel);
-
 };
 
 #endif  // RECOVERY_UI_H

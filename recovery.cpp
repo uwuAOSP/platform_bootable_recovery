@@ -843,12 +843,6 @@ change_menu:
         run_graphics_test(ui);
         break;
 
-      case Device::RUN_LOCALE_TEST: {
-        ScreenRecoveryUI* screen_ui = static_cast<ScreenRecoveryUI*>(ui);
-        screen_ui->CheckBackgroundTextImages();
-        break;
-      }
-
       case Device::RUN_FONT_TEST: {
         ScreenRecoveryUI* screen_ui = static_cast<ScreenRecoveryUI*>(ui);
         screen_ui->CheckFontsAndIcons();

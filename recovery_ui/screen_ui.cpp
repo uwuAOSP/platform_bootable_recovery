@@ -16,7 +16,6 @@
 
 #include "recovery_ui/screen_ui.h"
 
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -36,7 +35,6 @@
 #include <memory>
 #include <string>
 #include <thread>
-#include <unordered_map>
 #include <vector>
 
 #include <aidl/android/hardware/health/BatteryStatus.h>
@@ -51,7 +49,6 @@
 #include <healthd/BatteryMonitor.h>
 
 #include "minui/minui.h"
-#include "otautil/paths.h"
 #include "recovery_ui/device.h"
 #include "recovery_ui/font.h"
 #include "recovery_ui/ui.h"
@@ -239,115 +236,6 @@ int TextMenu::DrawItems(int x, int y, int screen_width, bool long_press) const {
   return offset;
 }
 
-GraphicMenu::GraphicMenu(const GRSurface* graphic_headers,
-                         const std::vector<const GRSurface*>& graphic_items,
-                         size_t initial_selection, const DrawInterface& draw_funcs)
-    : Menu(initial_selection, draw_funcs) {
-  graphic_headers_ = graphic_headers->Clone();
-  graphic_items_.reserve(graphic_items.size());
-  for (const auto& item : graphic_items) {
-    graphic_items_.emplace_back(item->Clone());
-  }
-}
-
-// Define destructor out-of-line so that GRSurface is defined for unique_ptr.
-GraphicMenu::~GraphicMenu() = default;
-
-int GraphicMenu::Select(int sel) {
-  CHECK_LE(graphic_items_.size(), static_cast<size_t>(std::numeric_limits<int>::max()));
-  int count = graphic_items_.size();
-
-  // Wraps the selection at boundary if the menu is not scrollable.
-  if (sel < 0) {
-    selection_ = count - 1;
-  } else if (sel >= count) {
-    selection_ = 0;
-  } else {
-    selection_ = sel;
-  }
-
-  return selection_;
-}
-
-int GraphicMenu::DrawHeader(int x, int y) const {
-  draw_funcs_.SetColor(UIElement::HEADER);
-  draw_funcs_.DrawTextIcon(x, y, graphic_headers_.get());
-  return graphic_headers_->height;
-}
-
-int GraphicMenu::DrawItems(int x, int y, int screen_width, bool long_press) const {
-  int offset = 0;
-
-  draw_funcs_.SetColor(UIElement::MENU);
-  offset += draw_funcs_.DrawHorizontalRule(y + offset) + 4;
-
-  for (size_t i = 0; i < graphic_items_.size(); i++) {
-    auto& item = graphic_items_[i];
-    if (i == selection_) {
-      draw_funcs_.SetColor(long_press ? UIElement::MENU_SEL_BG_ACTIVE : UIElement::MENU_SEL_BG);
-
-      int bar_height = item->height + 4;
-      draw_funcs_.DrawHighlightBar(0, y + offset - 2, screen_width, bar_height);
-
-      // Bold white text for the selected item.
-      draw_funcs_.SetColor(UIElement::MENU_SEL_FG);
-    }
-    draw_funcs_.DrawTextIcon(x, y + offset, item.get());
-    offset += item->height;
-
-    draw_funcs_.SetColor(UIElement::MENU);
-  }
-  offset += draw_funcs_.DrawHorizontalRule(y + offset);
-
-  return offset;
-}
-
-size_t GraphicMenu::ItemsCount() const {
-  return graphic_items_.size();
-}
-
-bool GraphicMenu::Validate(size_t max_width, size_t max_height, const GRSurface* graphic_headers,
-                           const std::vector<const GRSurface*>& graphic_items) {
-  int offset = 0;
-  if (!ValidateGraphicSurface(max_width, max_height, offset, graphic_headers)) {
-    return false;
-  }
-  offset += graphic_headers->height;
-
-  for (const auto& item : graphic_items) {
-    if (!ValidateGraphicSurface(max_width, max_height, offset, item)) {
-      return false;
-    }
-    offset += item->height;
-  }
-
-  return true;
-}
-
-bool GraphicMenu::ValidateGraphicSurface(size_t max_width, size_t max_height, int y,
-                                         const GRSurface* surface) {
-  if (!surface) {
-    fprintf(stderr, "Graphic surface can not be null\n");
-    return false;
-  }
-
-  if (surface->pixel_bytes != 1 || surface->width != surface->row_bytes) {
-    fprintf(stderr, "Invalid graphic surface, pixel bytes: %zu, width: %zu row_bytes: %zu\n",
-            surface->pixel_bytes, surface->width, surface->row_bytes);
-    return false;
-  }
-
-  if (surface->width > max_width || surface->height > max_height - y) {
-    fprintf(stderr,
-            "Graphic surface doesn't fit into the screen. width: %zu, height: %zu, max_width: %zu,"
-            " max_height: %zu, vertical offset: %d\n",
-            surface->width, surface->height, max_width, max_height, y);
-    return false;
-  }
-
-  return true;
-}
-
 MenuDrawFunctions::MenuDrawFunctions(const DrawInterface& wrappee)
     : wrappee_(wrappee) {
 }
@@ -413,13 +301,10 @@ ScreenRecoveryUI::ScreenRecoveryUI()
       blank_unblank_on_init_(
           android::base::GetBoolProperty("ro.recovery.ui.blank_unblank_on_init", false)),
       current_icon_(NONE),
-      current_frame_(0),
-      intro_done_(false),
       progressBarType(EMPTY),
       progressScopeStart(0),
       progressScopeSize(0),
       progress(0),
-      pagesIdentical(false),
       text_cols_(0),
       text_rows_(0),
       text_(nullptr),
@@ -427,11 +312,9 @@ ScreenRecoveryUI::ScreenRecoveryUI()
       text_row_(0),
       show_text(false),
       show_text_ever(false),
-      file_viewer_text_(nullptr),
       stage(-1),
       max_stage(-1),
       locale_(""),
-      rtl_locale_(false),
       batt_capacity_(0),
       charging_(false),
       is_graphics_available(false) {}
@@ -446,155 +329,16 @@ ScreenRecoveryUI::~ScreenRecoveryUI() {
   if (progress_thread_.joinable()) {
     progress_thread_.join();
   }
+  if (fastbootd_kmsg_fd_ >= 0) {
+    close(fastbootd_kmsg_fd_);
+    fastbootd_kmsg_fd_ = -1;
+  }
   // No-op if gr_init() (via Init()) was not called or had failed.
   gr_exit();
 }
 
-const GRSurface* ScreenRecoveryUI::GetCurrentFrame() const {
-  if (current_icon_ == INSTALLING_UPDATE || current_icon_ == ERASING) {
-    return intro_done_ ? loop_frames_[current_frame_].get() : intro_frames_[current_frame_].get();
-  }
-  return error_icon_.get();
-}
-
-const GRSurface* ScreenRecoveryUI::GetCurrentText() const {
-  switch (current_icon_) {
-    case ERASING:
-      return erasing_text_.get();
-    case ERROR:
-      return error_text_.get();
-    case INSTALLING_UPDATE:
-      return installing_text_.get();
-    case NO_COMMAND:
-      return no_command_text_.get();
-    case NONE:
-      abort();
-  }
-}
-
 int ScreenRecoveryUI::PixelsFromDp(int dp) const {
   return dp * density_;
-}
-
-// Here's the intended layout:
-
-//          | portrait    large        landscape      large
-// ---------+-------------------------------------------------
-//      gap |
-// icon     |                   (200dp)
-//      gap |    68dp      68dp             56dp      112dp
-// text     |                    (14sp)
-//      gap |    32dp      32dp             26dp       52dp
-// progress |                     (2dp)
-//      gap |
-
-// Note that "baseline" is actually the *top* of each icon (because that's how our drawing routines
-// work), so that's the more useful measurement for calling code. We use even top and bottom gaps.
-
-enum Layout { PORTRAIT = 0, PORTRAIT_LARGE = 1, LANDSCAPE = 2, LANDSCAPE_LARGE = 3, LAYOUT_MAX };
-enum Dimension { TEXT = 0, ICON = 1, DIMENSION_MAX };
-static constexpr int kLayouts[LAYOUT_MAX][DIMENSION_MAX] = {
-  { 32, 68 },   // PORTRAIT
-  { 32, 68 },   // PORTRAIT_LARGE
-  { 26, 56 },   // LANDSCAPE
-  { 52, 112 },  // LANDSCAPE_LARGE
-};
-
-int ScreenRecoveryUI::GetAnimationBaseline() const {
-  return GetTextBaseline() - PixelsFromDp(kLayouts[layout_][ICON]) -
-         gr_get_height(loop_frames_[0].get());
-}
-
-int ScreenRecoveryUI::GetTextBaseline() const {
-  return GetProgressBaseline() - PixelsFromDp(kLayouts[layout_][TEXT]) -
-         gr_get_height(installing_text_.get());
-}
-
-int ScreenRecoveryUI::GetProgressBaseline() const {
-  int elements_sum = gr_get_height(loop_frames_[0].get()) + PixelsFromDp(kLayouts[layout_][ICON]) +
-                     gr_get_height(installing_text_.get()) + PixelsFromDp(kLayouts[layout_][TEXT]) +
-                     gr_get_height(progress_bar_fill_.get());
-  int bottom_gap = (ScreenHeight() - elements_sum) / 2;
-  return ScreenHeight() - bottom_gap - gr_get_height(progress_bar_fill_.get());
-}
-
-// Clear the screen and draw the currently selected background icon (if any).
-// Should only be called with updateMutex locked.
-void ScreenRecoveryUI::draw_background_locked() {
-  pagesIdentical = false;
-  gr_color(0, 0, 0, 255);
-  gr_clear();
-  if (current_icon_ != NONE) {
-    if (max_stage != -1) {
-      int stage_height = gr_get_height(stage_marker_empty_.get());
-      int stage_width = gr_get_width(stage_marker_empty_.get());
-      int x = (ScreenWidth() - max_stage * gr_get_width(stage_marker_empty_.get())) / 2;
-      int y = ScreenHeight() - stage_height - margin_height_;
-      for (int i = 0; i < max_stage; ++i) {
-        const auto& stage_surface = (i < stage) ? stage_marker_fill_ : stage_marker_empty_;
-        DrawSurface(stage_surface.get(), 0, 0, stage_width, stage_height, x, y);
-        x += stage_width;
-      }
-    }
-
-    const auto& text_surface = GetCurrentText();
-    int text_x = (ScreenWidth() - gr_get_width(text_surface)) / 2;
-    int text_y = GetTextBaseline();
-    gr_color(255, 255, 255, 255);
-    DrawTextIcon(text_x, text_y, text_surface);
-  }
-}
-
-// Draws the animation and progress bar (if any) on the screen. Does not flip pages. Should only be
-// called with updateMutex locked.
-void ScreenRecoveryUI::draw_foreground_locked() {
-  if (current_icon_ != NONE) {
-    const auto& frame = GetCurrentFrame();
-    int frame_width = gr_get_width(frame);
-    int frame_height = gr_get_height(frame);
-    int frame_x = (ScreenWidth() - frame_width) / 2;
-    int frame_y = GetAnimationBaseline();
-    if (frame_x >= 0 && frame_y >= 0 && (frame_x + frame_width) < ScreenWidth() &&
-        (frame_y + frame_height) < ScreenHeight())
-      DrawSurface(frame, 0, 0, frame_width, frame_height, frame_x, frame_y);
-  }
-
-  if (progressBarType != EMPTY) {
-    int width = gr_get_width(progress_bar_empty_.get());
-    int height = gr_get_height(progress_bar_empty_.get());
-
-    int progress_x = (ScreenWidth() - width) / 2;
-    int progress_y = GetProgressBaseline();
-
-    // Erase behind the progress bar (in case this was a progress-only update)
-    gr_color(0, 0, 0, 255);
-    DrawFill(progress_x, progress_y, width, height);
-
-    if (progressBarType == DETERMINATE) {
-      float p = progressScopeStart + progress * progressScopeSize;
-      int pos = static_cast<int>(p * width);
-
-      if (rtl_locale_) {
-        // Fill the progress bar from right to left.
-        if (pos > 0) {
-          DrawSurface(progress_bar_fill_.get(), width - pos, 0, pos, height,
-                      progress_x + width - pos, progress_y);
-        }
-        if (pos < width - 1) {
-          DrawSurface(progress_bar_empty_.get(), 0, 0, width - pos, height, progress_x, progress_y);
-        }
-      } else {
-        // Fill the progress bar from left to right.
-        if (pos > 0) {
-          DrawSurface(progress_bar_fill_.get(), 0, 0, pos, height, progress_x, progress_y);
-        }
-        if (pos < width - 1) {
-          DrawSurface(progress_bar_empty_.get(), pos, 0, width - pos, height, progress_x + pos,
-                      progress_y);
-        }
-      }
-    }
-  }
 }
 
 /* recovery dark:  #7C4DFF
@@ -658,87 +402,100 @@ void ScreenRecoveryUI::SetColor(UIElement e) const {
   }
 }
 
-void ScreenRecoveryUI::SelectAndShowBackgroundText(const std::vector<std::string>& locales_entries,
-                                                   size_t sel) {
-  SetLocale(locales_entries[sel]);
-  std::vector<std::string> text_name = { "erasing_text", "error_text", "installing_text",
-                                         "installing_security_text", "no_command_text" };
-  std::unordered_map<std::string, std::unique_ptr<GRSurface>> surfaces;
-  for (const auto& name : text_name) {
-    auto text_image = LoadLocalizedBitmap(name);
-    if (!text_image) {
-      Print("Failed to load %s\n", name.c_str());
-      return;
-    }
-    surfaces.emplace(name, std::move(text_image));
-  }
-
-  std::lock_guard<std::mutex> lg(updateMutex);
-  gr_color(0, 0, 0, 255);
-  gr_clear();
-
-  int text_y = margin_height_;
-  int text_x = margin_width_;
-  int line_spacing = gr_sys_font()->char_height;  // Put some extra space between images.
-  // Write the header and descriptive texts.
-  SetColor(UIElement::INFO);
-  std::string header = "Show background text image";
-  text_y += DrawTextLine(text_x, text_y, header, true);
-  std::string locale_selection = android::base::StringPrintf(
-      "Current locale: %s, %zu/%zu", locales_entries[sel].c_str(), sel + 1, locales_entries.size());
-  // clang-format off
-  std::vector<std::string> instruction = {
-    locale_selection,
-    "Use volume up/down to switch locales and power to exit."
-  };
-  // clang-format on
-  text_y += DrawWrappedTextLines(text_x, text_y, instruction);
-
-  // Iterate through the text images and display them in order for the current locale.
-  for (const auto& p : surfaces) {
-    text_y += line_spacing;
-    SetColor(UIElement::LOG);
-    text_y += DrawTextLine(text_x, text_y, p.first, false);
-    gr_color(255, 255, 255, 255);
-    gr_texticon(text_x, text_y, p.second.get());
-    text_y += gr_get_height(p.second.get());
-  }
-  // Update the whole screen.
-  gr_flip();
+static float SteadyAnimSeconds() {
+  static const auto kStart = std::chrono::steady_clock::now();
+  return std::chrono::duration<float>(std::chrono::steady_clock::now() - kStart).count();
 }
 
-void ScreenRecoveryUI::CheckBackgroundTextImages() {
-  // Load a list of locales embedded in one of the resource files.
-  std::vector<std::string> locales_entries = get_locales_in_png("installing_text");
-  if (locales_entries.empty()) {
-    Print("Failed to load locales from the resource files\n");
-    return;
-  }
-  std::string saved_locale = locale_;
-  size_t selected = 0;
-  SelectAndShowBackgroundText(locales_entries, selected);
+namespace {
 
-  FlushKeys();
-  while (true) {
-    InputEvent evt = WaitInputEvent();
-    if (evt.type() == EventType::EXTRA) {
-      if (evt.key() == static_cast<int>(KeyError::INTERRUPTED)) break;
+// Reusable AOSP Predictive Back + spring-physics BackPanel overlay controller for subpages.
+struct EdgeBackSession {
+  std::unique_ptr<GRSurface> base_frame;
+  recovery_ui::ui::BackPanelState state{};
+  recovery_ui::ui::BackPanelAnimator animator{};
+  std::chrono::steady_clock::time_point last_step_time{};
+
+  void OnDrag(int packed, int touch_y, const GRSurface* underlying,
+              const std::function<void()>& render_base_locked, std::mutex& mtx) {
+    const int pull = packed & 0xFFFF;
+    const bool from_left = ((packed >> 16) & 1) != 0;
+    const bool triggered = ((packed >> 17) & 1) != 0;
+    if (triggered && !state.triggered) {
+      recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kTick);
     }
-    if (evt.type() == EventType::KEY) {
-      if (evt.key() == KEY_POWER || evt.key() == KEY_ENTER) {
-        break;
-      } else if (evt.key() == KEY_UP || evt.key() == KEY_VOLUMEUP) {
-        selected = (selected == 0) ? locales_entries.size() - 1 : selected - 1;
-        SelectAndShowBackgroundText(locales_entries, selected);
-      } else if (evt.key() == KEY_DOWN || evt.key() == KEY_VOLUMEDOWN) {
-        selected = (selected == locales_entries.size() - 1) ? 0 : selected + 1;
-        SelectAndShowBackgroundText(locales_entries, selected);
+    const auto now_tp = std::chrono::steady_clock::now();
+    float dt = 0.016f;
+    if (state.active) {
+      dt = std::chrono::duration<float>(now_tp - last_step_time).count();
+    } else {
+      animator.Reset();
+    }
+    last_step_time = now_tp;
+
+    state.active = true;
+    state.from_left = from_left;
+    state.touch_y = touch_y;
+    state.pull_px = static_cast<float>(pull);
+    state.triggered = triggered;
+    state.committed_t = 0.0f;
+
+    const float scale = static_cast<float>(std::min(gr_fb_width(), gr_fb_height())) / 380.0f;
+    animator.Step(state, scale, dt);
+
+    std::lock_guard<std::mutex> lg(mtx);
+    if (!base_frame) {
+      render_base_locked();
+      base_frame = gr_capture_frame();
+    }
+    if (!base_frame) return;
+    recovery_ui::ui::BackPanel::CompositePredictiveBack(
+        underlying, base_frame.get(), state, recovery_ui::ui::DefaultTheme(), &animator);
+    gr_flip();
+  }
+
+  // Returns true if the gesture committed a Back navigation.
+  bool OnEnd(int triggered_flag, const GRSurface* underlying, std::mutex& mtx) {
+    const bool committed = (triggered_flag != 0) && state.active;
+    const float scale = static_cast<float>(std::min(gr_fb_width(), gr_fb_height())) / 380.0f;
+    if (base_frame && state.active) {
+      if (committed) {
+        for (int f = 1; f <= 10; ++f) {
+          state.committed_t = static_cast<float>(f) / 10.0f;
+          animator.Step(state, scale, 0.016f);
+          std::lock_guard<std::mutex> lg(mtx);
+          recovery_ui::ui::BackPanel::CompositePredictiveBack(
+              underlying, base_frame.get(), state, recovery_ui::ui::DefaultTheme(), &animator);
+          gr_flip();
+          usleep(12000);
+        }
+      } else {
+        const float start_pull = state.pull_px;
+        for (int f = 1; f <= 8; ++f) {
+          const float u = static_cast<float>(f) / 8.0f;
+          const float ease = 1.0f - (1.0f - u) * (1.0f - u);
+          state.pull_px = start_pull * (1.0f - ease);
+          state.triggered = false;
+          animator.Step(state, scale, 0.016f);
+          std::lock_guard<std::mutex> lg(mtx);
+          recovery_ui::ui::BackPanel::CompositePredictiveBack(
+              underlying, base_frame.get(), state, recovery_ui::ui::DefaultTheme(), &animator);
+          gr_flip();
+          usleep(12000);
+        }
+        std::lock_guard<std::mutex> lg(mtx);
+        gr_blit(base_frame.get(), 0, 0, gr_fb_width(), gr_fb_height(), 0, 0);
+        gr_flip();
       }
     }
+    base_frame.reset();
+    state = {};
+    animator.Reset();
+    return committed;
   }
+};
 
-  SetLocale(saved_locale);
-}
+}  // namespace
 
 void ScreenRecoveryUI::CheckFontsAndIcons() {
   using recovery_ui::text::Bitmap;
@@ -1048,101 +805,6 @@ std::vector<std::string> ScreenRecoveryUI::CollectTextLogLinesLocked() const {
   return lines;
 }
 
-static float SteadyAnimSeconds() {
-  static const auto kStart = std::chrono::steady_clock::now();
-  return std::chrono::duration<float>(std::chrono::steady_clock::now() - kStart).count();
-}
-
-namespace {
-
-// Reusable AOSP Predictive Back + spring-physics BackPanel overlay controller for subpages.
-struct EdgeBackSession {
-  std::unique_ptr<GRSurface> base_frame;
-  recovery_ui::ui::BackPanelState state{};
-  recovery_ui::ui::BackPanelAnimator animator{};
-  std::chrono::steady_clock::time_point last_step_time{};
-
-  void OnDrag(int packed, int touch_y, const GRSurface* underlying,
-              const std::function<void()>& render_base_locked, std::mutex& mtx) {
-    const int pull = packed & 0xFFFF;
-    const bool from_left = ((packed >> 16) & 1) != 0;
-    const bool triggered = ((packed >> 17) & 1) != 0;
-    if (triggered && !state.triggered) {
-      recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kTick);
-    }
-    const auto now_tp = std::chrono::steady_clock::now();
-    float dt = 0.016f;
-    if (state.active) {
-      dt = std::chrono::duration<float>(now_tp - last_step_time).count();
-    } else {
-      animator.Reset();
-    }
-    last_step_time = now_tp;
-
-    state.active = true;
-    state.from_left = from_left;
-    state.touch_y = touch_y;
-    state.pull_px = static_cast<float>(pull);
-    state.triggered = triggered;
-    state.committed_t = 0.0f;
-
-    const float scale = static_cast<float>(std::min(gr_fb_width(), gr_fb_height())) / 380.0f;
-    animator.Step(state, scale, dt);
-
-    std::lock_guard<std::mutex> lg(mtx);
-    if (!base_frame) {
-      render_base_locked();
-      base_frame = gr_capture_frame();
-    }
-    if (!base_frame) return;
-    recovery_ui::ui::BackPanel::CompositePredictiveBack(
-        underlying, base_frame.get(), state, recovery_ui::ui::DefaultTheme(), &animator);
-    gr_flip();
-  }
-
-  // Returns true if the gesture committed a Back navigation.
-  bool OnEnd(int triggered_flag, const GRSurface* underlying, std::mutex& mtx) {
-    const bool committed = (triggered_flag != 0) && state.active;
-    const float scale = static_cast<float>(std::min(gr_fb_width(), gr_fb_height())) / 380.0f;
-    if (base_frame && state.active) {
-      if (committed) {
-        for (int f = 1; f <= 10; ++f) {
-          state.committed_t = static_cast<float>(f) / 10.0f;
-          animator.Step(state, scale, 0.016f);
-          std::lock_guard<std::mutex> lg(mtx);
-          recovery_ui::ui::BackPanel::CompositePredictiveBack(
-              underlying, base_frame.get(), state, recovery_ui::ui::DefaultTheme(), &animator);
-          gr_flip();
-          usleep(12000);
-        }
-      } else {
-        const float start_pull = state.pull_px;
-        for (int f = 1; f <= 8; ++f) {
-          const float u = static_cast<float>(f) / 8.0f;
-          const float ease = 1.0f - (1.0f - u) * (1.0f - u);
-          state.pull_px = start_pull * (1.0f - ease);
-          state.triggered = false;
-          animator.Step(state, scale, 0.016f);
-          std::lock_guard<std::mutex> lg(mtx);
-          recovery_ui::ui::BackPanel::CompositePredictiveBack(
-              underlying, base_frame.get(), state, recovery_ui::ui::DefaultTheme(), &animator);
-          gr_flip();
-          usleep(12000);
-        }
-        std::lock_guard<std::mutex> lg(mtx);
-        gr_blit(base_frame.get(), 0, 0, gr_fb_width(), gr_fb_height(), 0, 0);
-        gr_flip();
-      }
-    }
-    base_frame.reset();
-    state = {};
-    animator.Reset();
-    return committed;
-  }
-};
-
-}  // namespace
-
 void ScreenRecoveryUI::DrawProgressPageLocked() {
   recovery_ui::ui::ProgressState state;
   if (current_icon_ == ERASING) {
@@ -1309,21 +971,6 @@ void ScreenRecoveryUI::SetTitle(const std::vector<std::string>& lines) {
   title_lines_ = lines;
 }
 
-std::vector<std::string> ScreenRecoveryUI::GetMenuHelpMessage() const {
-  // clang-format off
-  static std::vector<std::string> REGULAR_HELP{
-    "Use the volume up/down keys to navigate.",
-    "Use the power key to select.",
-  };
-  static std::vector<std::string> LONG_PRESS_HELP{
-    "Any button cycles highlight.",
-    "Long-press activates.",
-  };
-  static const std::vector<std::string> NO_HELP = {};
-  // clang-format on
-  return HasTouchScreen() ? NO_HELP : HasThreeButtons() ? REGULAR_HELP : LONG_PRESS_HELP;
-}
-
 // Redraws everything on the screen. Does not flip pages. Should only be called with updateMutex
 // locked.
 void ScreenRecoveryUI::draw_screen_locked() {
@@ -1334,8 +981,8 @@ void ScreenRecoveryUI::draw_screen_locked() {
       DrawProgressPageLocked();
       return;
     }
-    draw_background_locked();
-    draw_foreground_locked();
+    gr_color(0, 0, 0, 255);
+    gr_clear();
     return;
   }
 
@@ -1365,117 +1012,6 @@ void ScreenRecoveryUI::draw_screen_locked() {
 
   gr_color(0, 0, 0, 255);
   gr_clear();
-
-  draw_menu_and_text_buffer_locked(GetMenuHelpMessage());
-  draw_battery_capacity_locked();
-}
-
-// Draws the menu and text buffer on the screen. Should only be called with updateMutex locked.
-void ScreenRecoveryUI::draw_menu_and_text_buffer_locked(
-    const std::vector<std::string>& help_message) {
-  int y = margin_height_;
-
-  if (menu_) {
-    auto& logo = fastbootd_logo_enabled_ ? fastbootd_logo_ : lineage_logo_;
-    auto logo_width = gr_get_width(logo.get());
-    auto logo_height = gr_get_height(logo.get());
-    auto centered_x = ScreenWidth() / 2 - logo_width / 2;
-    DrawSurface(logo.get(), 0, 0, logo_width, logo_height, centered_x, y);
-    y += logo_height;
-
-    if (!menu_->IsMain()) {
-      auto icon_w = gr_get_width(back_icon_.get());
-      auto icon_h = gr_get_height(back_icon_.get());
-      auto icon_x = (centered_x - margin_width_) / 2 - icon_w / 2 + margin_width_;
-      auto icon_y = y - logo_height / 2 - icon_h / 2;
-      gr_blit(back_icon_sel_ && menu_->selection() == -1 ? back_icon_sel_.get() : back_icon_.get(),
-              0, 0, icon_w, icon_h, icon_x, icon_y);
-    }
-
-    int x = margin_width_ + kMenuIndent;
-    if (!title_lines_.empty()) {
-      SetColor(UIElement::INFO);
-      y += DrawTextLines(x, y, title_lines_);
-    }
-    y += menu_->DrawHeader(x, y);
-    menu_start_y_ = y + 12; // Skip horizontal rule and some margin
-    menu_->SetMenuHeight(std::max(0, ScreenHeight() - menu_start_y_));
-    y += menu_->DrawItems(x, y, ScreenWidth(), IsLongPress());
-    if (!help_message.empty()) {
-      y -= MenuItemSpacing();
-      y += 12; // Skip horizontal rule and some margin
-      SetColor(UIElement::INFO);
-      y += DrawTextLines(x, y, help_message);
-    }
-  }
-
-  // Display from the bottom up, until we hit the top of the screen, the bottom of the menu, or
-  // we've displayed the entire text buffer.
-  SetColor(UIElement::LOG);
-  int row = text_row_;
-  size_t count = 0;
-  for (int ty = ScreenHeight() - margin_height_ - char_height_; ty >= y && count < text_rows_;
-       ty -= char_height_, ++count) {
-    DrawTextLine(margin_width_, ty, text_[row], false);
-    --row;
-    if (row < 0) row = text_rows_ - 1;
-  }
-}
-
-// Draws the battery capacity on the screen. Should only be called with updateMutex locked.
-void ScreenRecoveryUI::draw_battery_capacity_locked() {
-  int x;
-  int y = margin_height_ + gr_get_height(lineage_logo_.get());
-  int icon_x, icon_y, icon_h, icon_w;
-
-  if (is_battery_less) return;
-
-  // Battery status
-  std::string batt_capacity = std::to_string(batt_capacity_) + '%';
-
-  if (charging_)
-    batt_capacity.push_back('+');
-  else if (batt_capacity.back() == '+')
-    batt_capacity.pop_back();
-
-  if (menu_) {
-    // Battery icon
-    x = (ScreenWidth() - margin_width_ * 2 - kMenuIndent) - char_width_;
-
-    SetColor(UIElement::INFO);
-
-    // Top
-    icon_x = x + char_width_ / 3;
-    icon_y = y;
-    icon_w = char_width_ / 3;
-    icon_h = char_height_ / 12;
-    gr_fill(icon_x, icon_y, icon_x + icon_w, icon_y + icon_h);
-
-    // Main rect
-    icon_x = x;
-    icon_y = y + icon_h;
-    icon_w = char_width_;
-    icon_h = char_height_ - (char_height_ / 12);
-    gr_fill(icon_x, icon_y, icon_x + icon_w, icon_y + icon_h);
-
-    // Capacity
-    if (batt_capacity_ <= 15) SetColor(UIElement::BATTERY_LOW);
-    icon_x = x + char_width_ / 6;
-    icon_y = y + char_height_ / 12;
-    icon_w = char_width_ - (2 * char_width_ / 6);
-    icon_h = char_height_ - (3 * char_height_ / 12);
-    int cap_h = icon_h * batt_capacity_ / 100;
-    gr_fill(icon_x, icon_y + icon_h - cap_h, icon_x + icon_w, icon_y + icon_h);
-    gr_color(0, 0, 0, 255);
-    gr_fill(icon_x, icon_y, icon_x + icon_w, icon_y + icon_h - cap_h);
-
-    x -= char_width_;  // Separator
-
-    // Battery text
-    SetColor(UIElement::INFO);
-    x -= batt_capacity.size() * char_width_;
-    DrawTextLine(x, icon_y, batt_capacity.c_str(), false);
-  }
 }
 
 // Redraw everything on the screen and flip the screen (make it visible).
@@ -1493,12 +1029,7 @@ void ScreenRecoveryUI::update_screen_locked() {
 // Updates only the progress bar, if possible, otherwise redraws the screen.
 // Should only be called with updateMutex locked.
 void ScreenRecoveryUI::update_progress_locked() {
-  if (show_text || !pagesIdentical) {
-    draw_screen_locked();  // Must redraw the whole screen
-    pagesIdentical = true;
-  } else {
-    draw_foreground_locked();  // Draw only the progress bar and overlays
-  }
+  draw_screen_locked();
   gr_flip();
 }
 
@@ -1571,23 +1102,6 @@ void ScreenRecoveryUI::ProgressThreadLoop() {
     bool wavy_active = false;
     {
       std::lock_guard<std::mutex> lg(updateMutex);
-
-      // update the installation animation, if active
-      // skip this if we have a text overlay (too expensive to update)
-      if ((current_icon_ == INSTALLING_UPDATE || current_icon_ == ERASING) && !show_text) {
-        if (!intro_done_) {
-          if (current_frame_ == intro_frames_.size() - 1) {
-            intro_done_ = true;
-            current_frame_ = 0;
-          } else {
-            ++current_frame_;
-          }
-        } else {
-          current_frame_ = (current_frame_ + 1) % loop_frames_.size();
-        }
-
-        redraw = true;
-      }
 
       // move the progress bar forward on timed intervals, if configured
       int duration = progressScopeDuration;
@@ -1671,30 +1185,6 @@ void ScreenRecoveryUI::ProgressThreadLoop() {
   }
 }
 
-std::unique_ptr<GRSurface> ScreenRecoveryUI::LoadBitmap(const std::string& filename) {
-  GRSurface* surface;
-  if (auto result = res_create_display_surface(filename.c_str(), &surface); result < 0) {
-    LOG(ERROR) << "Failed to load bitmap " << filename << " (error " << result << ")";
-    return nullptr;
-  }
-  return std::unique_ptr<GRSurface>(surface);
-}
-
-std::unique_ptr<GRSurface> ScreenRecoveryUI::LoadLocalizedBitmap(const std::string& filename) {
-  GRSurface* surface;
-  auto result = res_create_localized_alpha_surface(filename.c_str(), locale_.c_str(), &surface);
-  if (result == 0) {
-    return std::unique_ptr<GRSurface>(surface);
-  }
-
-  result = res_create_localized_alpha_surface(filename.c_str(), DEFAULT_LOCALE, &surface);
-  if (result == 0) {
-    return std::unique_ptr<GRSurface>(surface);
-  }
-
-  return nullptr;
-}
-
 static char** Alloc2d(size_t rows, size_t cols) {
   char** result = new char*[rows];
   for (size_t i = 0; i < rows; ++i) {
@@ -1704,13 +1194,7 @@ static char** Alloc2d(size_t rows, size_t cols) {
   return result;
 }
 
-// Choose the right background string to display during update.
-void ScreenRecoveryUI::SetSystemUpdateText(bool security_update) {
-  if (security_update) {
-    installing_text_ = LoadLocalizedBitmap("installing_security_text");
-  } else {
-    installing_text_ = LoadLocalizedBitmap("installing_text");
-  }
+void ScreenRecoveryUI::SetSystemUpdateText(bool /* security_update */) {
   Redraw();
 }
 
@@ -1723,16 +1207,6 @@ bool ScreenRecoveryUI::InitTextParams() {
   gr_font_size(gr_menu_font(), &menu_char_width_, &menu_char_height_);
   text_rows_ = (ScreenHeight() - margin_height_ * 2) / char_height_;
   text_cols_ = (ScreenWidth() - margin_width_ * 2) / char_width_;
-  return true;
-}
-
-bool ScreenRecoveryUI::LoadWipeDataMenuText() {
-  // Ignores the errors since the member variables will stay as nullptr.
-  cancel_wipe_data_text_ = LoadLocalizedBitmap("cancel_wipe_data_text");
-  factory_data_reset_text_ = LoadLocalizedBitmap("factory_data_reset_text");
-  try_again_text_ = LoadLocalizedBitmap("try_again_text");
-  wipe_data_confirmation_text_ = LoadLocalizedBitmap("wipe_data_confirmation_text");
-  wipe_data_menu_header_text_ = LoadLocalizedBitmap("wipe_data_menu_header_text");
   return true;
 }
 
@@ -1774,47 +1248,11 @@ bool ScreenRecoveryUI::Init(const std::string& locale) {
     gr_fb_blank(false);
   }
 
-  // Are we portrait or landscape?
-  layout_ = (gr_fb_width() > gr_fb_height()) ? LANDSCAPE : PORTRAIT;
-  // Are we the large variant of our base layout?
-  if (gr_fb_height() > PixelsFromDp(800)) ++layout_;
-
   text_ = Alloc2d(text_rows_, text_cols_ + 1);
-  file_viewer_text_ = Alloc2d(text_rows_, text_cols_ + 1);
-
   text_col_ = text_row_ = 0;
 
   // Set up the locale info.
   SetLocale(locale);
-
-  error_icon_ = LoadBitmap("icon_error");
-
-  progress_bar_empty_ = LoadBitmap("progress_empty");
-  progress_bar_fill_ = LoadBitmap("progress_fill");
-  stage_marker_empty_ = LoadBitmap("stage_empty");
-  stage_marker_fill_ = LoadBitmap("stage_fill");
-
-  erasing_text_ = LoadLocalizedBitmap("erasing_text");
-  no_command_text_ = LoadLocalizedBitmap("no_command_text");
-  error_text_ = LoadLocalizedBitmap("error_text");
-
-  back_icon_ = LoadBitmap("ic_back");
-  back_icon_sel_ = LoadBitmap("ic_back_sel");
-  if (android::base::GetBoolProperty("ro.boot.dynamic_partitions", false) ||
-      android::base::GetBoolProperty("ro.fastbootd.available", true)) {
-    lineage_logo_ = LoadBitmap("logo_image_switch");
-    fastbootd_logo_ = LoadBitmap("fastbootd");
-  } else {
-    lineage_logo_ = LoadBitmap("logo_image");
-  }
-
-  // Background text for "installing_update" could be "installing update" or
-  // "installing security update". It will be set after Init() according to the commands in BCB.
-  installing_text_.reset();
-
-  LoadWipeDataMenuText();
-
-  LoadAnimation();
 
   is_battery_less = android::base::GetBoolProperty("ro.recovery.batteryless", false);
   if (!is_battery_less)
@@ -1832,46 +1270,6 @@ bool ScreenRecoveryUI::Init(const std::string& locale) {
 
 std::string ScreenRecoveryUI::GetLocale() const {
   return locale_;
-}
-
-void ScreenRecoveryUI::LoadAnimation() {
-  std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(Paths::Get().resource_dir().c_str()),
-                                                closedir);
-  dirent* de;
-  std::vector<std::string> intro_frame_names;
-  std::vector<std::string> loop_frame_names;
-
-  while ((de = readdir(dir.get())) != nullptr) {
-    int value, num_chars;
-    if (sscanf(de->d_name, "intro%d%n.png", &value, &num_chars) == 1) {
-      intro_frame_names.emplace_back(de->d_name, num_chars);
-    } else if (sscanf(de->d_name, "loop%d%n.png", &value, &num_chars) == 1) {
-      loop_frame_names.emplace_back(de->d_name, num_chars);
-    }
-  }
-
-  size_t intro_frames = intro_frame_names.size();
-  size_t loop_frames = loop_frame_names.size();
-
-  // It's okay to not have an intro.
-  if (intro_frames == 0) intro_done_ = true;
-  // But you must have an animation.
-  if (loop_frames == 0) abort();
-
-  std::sort(intro_frame_names.begin(), intro_frame_names.end());
-  std::sort(loop_frame_names.begin(), loop_frame_names.end());
-
-  intro_frames_.clear();
-  intro_frames_.reserve(intro_frames);
-  for (const auto& frame_name : intro_frame_names) {
-    intro_frames_.emplace_back(LoadBitmap(frame_name));
-  }
-
-  loop_frames_.clear();
-  loop_frames_.reserve(loop_frames);
-  for (const auto& frame_name : loop_frame_names) {
-    loop_frames_.emplace_back(LoadBitmap(frame_name));
-  }
 }
 
 void ScreenRecoveryUI::SetBackground(Icon icon) {
@@ -1909,7 +1307,7 @@ void ScreenRecoveryUI::SetProgress(float fraction) {
   if (fraction > 1.0) fraction = 1.0;
   if (progressBarType == DETERMINATE && fraction > progress) {
     // Skip updates that aren't visibly different.
-    int width = gr_get_width(progress_bar_empty_.get());
+    int width = std::max(1, ScreenWidth());
     float scale = width * progressScopeSize;
     if ((int)(progress * scale) != (int)(fraction * scale)) {
       progress = fraction;
@@ -1976,68 +1374,6 @@ void ScreenRecoveryUI::ClearText() {
   text_row_ = 0;
   for (size_t i = 0; i < text_rows_; ++i) {
     memset(text_[i], 0, text_cols_ + 1);
-  }
-}
-
-void ScreenRecoveryUI::ShowFile(FILE* fp) {
-  std::vector<off_t> offsets;
-  offsets.push_back(ftello(fp));
-  ClearText();
-
-  struct stat sb;
-  fstat(fileno(fp), &sb);
-
-  bool show_prompt = false;
-  while (true) {
-    if (show_prompt) {
-      PrintOnScreenOnly("--(%d%% of %d bytes)--",
-                        static_cast<int>(100 * (double(ftello(fp)) / double(sb.st_size))),
-                        static_cast<int>(sb.st_size));
-      Redraw();
-      while (show_prompt) {
-        show_prompt = false;
-        InputEvent evt = WaitInputEvent();
-        if (evt.type() == EventType::EXTRA) {
-          if (evt.key() == static_cast<int>(KeyError::INTERRUPTED)) {
-            return;
-          }
-        }
-        if (evt.type() != EventType::KEY) {
-          show_prompt = true;
-          continue;
-        }
-        if (evt.key() == KEY_POWER || evt.key() == KEY_ENTER || evt.key() == KEY_BACKSPACE ||
-            evt.key() == KEY_BACK || evt.key() == KEY_HOMEPAGE ||
-            evt.key() == KEY_ESC || evt.key() == KEY_LEFTMETA || evt.key() == KEY_RIGHTMETA) {
-          return;
-        } else if (evt.key() == KEY_UP || evt.key() == KEY_VOLUMEUP || evt.key() == KEY_SCROLLUP ||
-                   evt.key() == KEY_PAGEUP) {
-          if (offsets.size() <= 1) {
-            show_prompt = true;
-          } else {
-            offsets.pop_back();
-            fseek(fp, offsets.back(), SEEK_SET);
-          }
-        } else {
-          if (feof(fp)) {
-            return;
-          }
-          offsets.push_back(ftello(fp));
-        }
-      }
-      ClearText();
-    }
-
-    int ch = getc(fp);
-    if (ch == EOF) {
-      while (text_row_ < text_rows_ - 1) PutChar('\n');
-      show_prompt = true;
-    } else {
-      PutChar(ch);
-      if (text_col_ == 0 && text_row_ >= text_rows_ - 1) {
-        show_prompt = true;
-      }
-    }
   }
 }
 
@@ -2127,7 +1463,8 @@ void ScreenRecoveryUI::ShowLogLines(const std::string& title, std::vector<std::s
       break;
     }
     if (evt.type() == EventType::EDGE_BACK) {
-      if (!state.keyboard_open || evt.pos().y() < layout.keyboard_bounds.y) {
+      if (!state.keyboard_open ||
+          evt.pos().y() < layout.content_bounds.y + layout.content_bounds.h) {
         edge_back.OnDrag(
             evt.pos().x(), evt.pos().y(), underlying_page_frame_.get(),
             [&]() {
@@ -2521,24 +1858,6 @@ void ScreenRecoveryUI::ShowDeviceInfo() {
   }
 }
 
-std::unique_ptr<Menu> ScreenRecoveryUI::CreateMenu(
-    const GRSurface* graphic_header, const std::vector<const GRSurface*>& graphic_items,
-    const std::vector<std::string>& text_headers, const std::vector<std::string>& text_items,
-    size_t initial_selection) const {
-  // horizontal unusable area: margin width + menu indent
-  size_t max_width = ScreenWidth() - margin_width_ - kMenuIndent;
-  // vertical unusable area: margin height + title lines + helper message + high light bar.
-  // It is safe to reserve more space.
-  size_t max_height = ScreenHeight() - margin_height_ - char_height_ * (title_lines_.size() + 3);
-  if (GraphicMenu::Validate(max_width, max_height, graphic_header, graphic_items)) {
-    return std::make_unique<GraphicMenu>(graphic_header, graphic_items, initial_selection, *this);
-  }
-
-  fprintf(stderr, "Failed to initialize graphic menu, falling back to use the text menu.\n");
-
-  return CreateMenu(text_headers, text_items, initial_selection);
-}
-
 std::unique_ptr<Menu> ScreenRecoveryUI::CreateMenu(const std::vector<std::string>& text_headers,
                                                    const std::vector<std::string>& text_items,
                                                    size_t initial_selection) const {
@@ -2661,40 +1980,6 @@ int ScreenRecoveryUI::SelectMenu(const Point& p) {
         }
       }
       return Device::kNoAction;
-    }
-
-    if (!menu_->IsMain()) {
-      // Back arrow hitbox
-      const static int logo_width = gr_get_width(lineage_logo_.get());
-      const static int logo_height = gr_get_height(lineage_logo_.get());
-      const static int icon_w = gr_get_width(back_icon_.get());
-      const static int icon_h = gr_get_height(back_icon_.get());
-      const static int centered_x = ScreenWidth() / 2 - logo_width / 2;
-      const static int icon_x = centered_x / 2 - icon_w / 2;
-      const static int icon_y = margin_height_ + logo_height / 2 - icon_h / 2;
-
-      if (point.x() >= icon_x && point.x() <= icon_x + icon_w &&
-          point.y() >= icon_y && point.y() <= icon_y + icon_h) {
-        return Device::kGoBack;
-      }
-    }
-
-    const int menu_item_height = MenuItemHeight();
-    const int menu_item_height_with_spacing = menu_item_height + MenuItemSpacing();
-
-    if (point.y() >= menu_start_y_ &&
-        point.y() < menu_start_y_ + menu_->ItemsCount() * menu_item_height_with_spacing) {
-      int old_sel = menu_->selection();
-      int relative_sel = (point.y() - menu_start_y_) / menu_item_height_with_spacing;
-      int menu_item_start_y = menu_start_y_ + (relative_sel * menu_item_height_with_spacing);
-      if (point.y() > menu_item_start_y + menu_item_height) {
-        // The touch is in the spacing area between two menu items.
-        return Device::kNoAction;
-      }
-      new_sel = menu_->SelectVisible(relative_sel);
-      if (new_sel != -1 && new_sel != old_sel) {
-        update_screen_locked();
-      }
     }
   }
   return new_sel;
@@ -3034,22 +2319,6 @@ void ScreenRecoveryUI::TakeScreenshot() {
 
 void ScreenRecoveryUI::SetLocale(const std::string& new_locale) {
   locale_ = new_locale;
-  rtl_locale_ = false;
-
-  if (!new_locale.empty()) {
-    size_t separator = new_locale.find('-');
-    // lang has the language prefix prior to the separator, or full string if none exists.
-    std::string lang = new_locale.substr(0, separator);
-
-    // A bit cheesy: keep an explicit list of supported RTL languages.
-    if (lang == "ar" ||  // Arabic
-        lang == "fa" ||  // Persian (Farsi)
-        lang == "he" ||  // Hebrew (new language code)
-        lang == "iw" ||  // Hebrew (old language code)
-        lang == "ur") {  // Urdu
-      rtl_locale_ = true;
-    }
-  }
 }
 
 int ScreenRecoveryUI::SetSwCallback(int code, int value) {
