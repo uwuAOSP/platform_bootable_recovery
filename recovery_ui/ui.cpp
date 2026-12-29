@@ -272,42 +272,59 @@ void RecoveryUI::CalibrateTouch(int fd) {
   }
 }
 
+static int TouchScreenY(const Point& raw) {
+  const double scaleX = static_cast<double>(raw.x()) / std::max(1, gr_fb_width_real());
+  const double scaleY = static_cast<double>(raw.y()) / std::max(1, gr_fb_height_real());
+  switch (gr_touch_rotation()) {
+    case GRRotation::NONE:
+      return static_cast<int>(gr_fb_height_real() * scaleY);
+    case GRRotation::RIGHT:
+      return static_cast<int>(gr_fb_height_real() - (gr_fb_height_real() * scaleX));
+    case GRRotation::DOWN:
+      return static_cast<int>(gr_fb_height_real() - (gr_fb_height_real() * scaleY));
+    case GRRotation::LEFT:
+      return static_cast<int>(gr_fb_height_real() * scaleX);
+  }
+  return raw.y();
+}
+
 void RecoveryUI::OnTouchPress() {
   touch_start_ = touch_track_ = touch_pos_;
+  touch_dragging_ = false;
+  touch_start_screen_y_ = TouchScreenY(touch_pos_);
+  touch_drag_prev_y_ = touch_start_screen_y_;
+  touch_vel_y_ = 0.0f;
+  touch_last_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                       std::chrono::steady_clock::now().time_since_epoch())
+                       .count();
 }
 
 void RecoveryUI::OnTouchTrack() {
   if (touch_pos_.y() <= gr_fb_height_real()) {
-    const double scaleX = static_cast<double>(touch_pos_.x()) / gr_fb_width_real();
-    const double scaleY = static_cast<double>(touch_pos_.y()) / gr_fb_height_real();
+    const int screen_y = TouchScreenY(touch_pos_);
+    const int touch_slop =
+        std::max(16, std::min(gr_fb_width_real(), gr_fb_height_real()) / 40);
+    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count();
 
-    Point point;
-    switch (gr_touch_rotation()) {
-      case GRRotation::NONE:
-        point.x(gr_fb_width_real() * scaleX);
-        point.y(gr_fb_height_real() * scaleY);
-        break;
-      case GRRotation::RIGHT:
-        point.x(gr_fb_width_real() * scaleY);
-        point.y(gr_fb_height_real() - (gr_fb_height_real() * scaleX));
-        break;
-      case GRRotation::DOWN:
-        point.x(gr_fb_width_real() - (gr_fb_width_real() * scaleX));
-        point.y(gr_fb_height_real() - (gr_fb_height_real() * scaleY));
-        break;
-      case GRRotation::LEFT:
-        point.x(gr_fb_width_real() - (gr_fb_width_real() * scaleY));
-        point.y(gr_fb_height_real() * scaleX);
-        break;
+    if (!touch_dragging_ && std::abs(screen_y - touch_start_screen_y_) >= touch_slop) {
+      touch_dragging_ = true;
+      touch_drag_prev_y_ = screen_y;
+      touch_last_ns_ = now_ns;
+      return;
     }
 
-    while (abs(point.y() - touch_track_.y()) >= MenuItemHeight()) {
-      int dy = point.y() - touch_track_.y();
-      int key = (dy < 0) ? KEY_SCROLLDOWN : KEY_SCROLLUP;
-      ProcessKey(key, 1);  // press key
-      ProcessKey(key, 0);  // and release it
-      int sgn = (dy > 0) - (dy < 0);
-      touch_track_.y(touch_track_.y() + sgn * MenuItemHeight());
+    if (touch_dragging_) {
+      const int dy = screen_y - touch_drag_prev_y_;
+      if (dy != 0) {
+        const double dt = std::max(0.004, static_cast<double>(now_ns - touch_last_ns_) * 1e-9);
+        const float inst_vel = static_cast<float>(dy / dt);
+        touch_vel_y_ = touch_vel_y_ * 0.45f + inst_vel * 0.55f;
+        touch_drag_prev_y_ = screen_y;
+        touch_last_ns_ = now_ns;
+        EnqueueTouchDrag(dy);
+      }
     }
   }
 }
@@ -330,8 +347,10 @@ void RecoveryUI::OnTouchRelease() {
     return;
   }
 
-  // If we tracked a vertical swipe, ignore the release
-  if (touch_track_ != touch_start_) {
+  // If we tracked a vertical drag, emit drag-end with velocity for fling/settle.
+  if (touch_dragging_) {
+    touch_dragging_ = false;
+    EnqueueTouchDragEnd(static_cast<int>(std::clamp(touch_vel_y_, -6000.0f, 6000.0f)));
     return;
   }
 
@@ -589,6 +608,30 @@ void RecoveryUI::EnqueueTouch(const Point& pos) {
   if (event_queue_len < queue_max) {
     InputEvent event(pos);
     event_queue[event_queue_len++] = event;
+    event_queue_cond.notify_one();
+  }
+}
+
+void RecoveryUI::EnqueueTouchDrag(int dy) {
+  std::lock_guard<std::mutex> lg(event_queue_mutex);
+  if (event_queue_len > 0 && event_queue[event_queue_len - 1].type() == EventType::TOUCH_DRAG) {
+    Point prev = event_queue[event_queue_len - 1].pos();
+    event_queue[event_queue_len - 1] =
+        InputEvent(EventType::TOUCH_DRAG, Point(0, prev.y() + dy));
+    return;
+  }
+  const int queue_max = sizeof(event_queue) / sizeof(event_queue[0]);
+  if (event_queue_len < queue_max) {
+    event_queue[event_queue_len++] = InputEvent(EventType::TOUCH_DRAG, Point(0, dy));
+    event_queue_cond.notify_one();
+  }
+}
+
+void RecoveryUI::EnqueueTouchDragEnd(int velocity_y) {
+  std::lock_guard<std::mutex> lg(event_queue_mutex);
+  const int queue_max = sizeof(event_queue) / sizeof(event_queue[0]);
+  if (event_queue_len < queue_max) {
+    event_queue[event_queue_len++] = InputEvent(EventType::TOUCH_DRAG_END, Point(0, velocity_y));
     event_queue_cond.notify_one();
   }
 }

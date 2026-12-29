@@ -23,6 +23,9 @@ struct MenuPageLayout {
   Rect back_bounds;
   std::vector<MenuHitItem> items;
   size_t max_visible_items = 0;
+  int collapse_range_px = 0;
+  int max_scroll_px = 0;
+  Rect scroll_viewport;
 };
 
 struct MenuToggleState {
@@ -32,11 +35,13 @@ struct MenuToggleState {
 
 class MenuPage {
  public:
-  // Draws a Material 3 Expressive grouped-preference menu screen.
+  // Draws a Material 3 Expressive grouped-preference menu screen with SettingsLib/Spa
+  // collapsing LargeTopAppBar and pixel-smooth vertical scrolling.
   static void Draw(Canvas& canvas, const Theme& theme, int margin_x, int margin_y,
                    const std::vector<std::string>& headers, const std::vector<std::string>& items,
                    size_t first_visible, int selection, bool show_back,
-                   MenuPageLayout* out_layout, const MenuToggleState* toggle_state = nullptr);
+                   MenuPageLayout* out_layout, const MenuToggleState* toggle_state = nullptr,
+                   float scroll_offset_px = 0.0f);
 };
 
 }  // namespace recovery_ui::ui

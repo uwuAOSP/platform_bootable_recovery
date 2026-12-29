@@ -921,6 +921,12 @@ void ScreenRecoveryUI::RunTerminal() {
       } else if (key == KEY_POWER) {
         break;
       }
+    } else if (evt.type() == EventType::TOUCH_DRAG) {
+      const int dlines = evt.pos().y() / 24;
+      if (dlines != 0) {
+        scroll_offset = std::clamp(scroll_offset + dlines, 0, layout.max_scroll);
+        redraw_terminal();
+      }
     } else if (evt.type() == EventType::TOUCH) {
       Point p = evt.pos();
       Point point;
@@ -1082,16 +1088,9 @@ void ScreenRecoveryUI::DrawMenuPageLocked(TextMenu* text_menu) {
   recovery_ui::ui::MenuPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
                                   margin_height_, text_menu->text_headers(), items, prev_start,
                                   text_menu->selection(), !text_menu->IsMain(),
-                                  &menu_page_layout_, &menu_toggle_state_);
+                                  &menu_page_layout_, &menu_toggle_state_, menu_scroll_y_);
   if (menu_page_layout_.max_visible_items > 0) {
     text_menu->SetMaxDisplayItems(menu_page_layout_.max_visible_items);
-    if (text_menu->MenuStart() != prev_start) {
-      recovery_ui::ui::MenuPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
-                                      margin_height_, text_menu->text_headers(), items,
-                                      text_menu->MenuStart(), text_menu->selection(),
-                                      !text_menu->IsMain(), &menu_page_layout_,
-                                      &menu_toggle_state_);
-    }
   }
 }
 
@@ -1971,6 +1970,14 @@ void ScreenRecoveryUI::ShowFile(const std::string& filename) {
         state.top_visual_line = std::min(layout.max_top_line, state.top_visual_line + 4);
         redraw_viewer();
       }
+    } else if (evt.type() == EventType::TOUCH_DRAG) {
+      const int row_px = std::max(12, layout.content_bounds.h / std::max(1, layout.visible_rows));
+      const int dlines = -evt.pos().y() / std::max(1, row_px / 2);
+      if (dlines != 0) {
+        state.top_visual_line =
+            std::clamp(state.top_visual_line + dlines, 0, layout.max_top_line);
+        redraw_viewer();
+      }
     } else if (evt.type() == EventType::TOUCH) {
       Point p = evt.pos();
       Point point;
@@ -2300,6 +2307,9 @@ size_t ScreenRecoveryUI::ShowMenu(std::unique_ptr<Menu>&& menu, bool menu_only,
     std::lock_guard<std::mutex> lg(updateMutex);
     menu_ = std::move(menu);
     const bool is_main = menu_->IsMain();
+    if (!menu_toggle_anim_pending_) {
+      menu_scroll_y_ = 0.0f;
+    }
     if (menu_toggle_anim_pending_ && show_text) {
       menu_toggle_anim_pending_ = false;
       const auto from = menu_toggle_state_;
@@ -2358,7 +2368,50 @@ size_t ScreenRecoveryUI::ShowMenu(std::unique_ptr<Menu>&& menu, bool menu_only,
     }
 
     int action = Device::kNoAction;
-    if (evt.type() == EventType::TOUCH) {
+    if (evt.type() == EventType::TOUCH_DRAG) {
+      std::lock_guard<std::mutex> lg(updateMutex);
+      if (menu_ && !menu_->IsMain() && menu_page_layout_.max_scroll_px > 0) {
+        const float next_scroll = std::clamp(
+            menu_scroll_y_ - static_cast<float>(evt.pos().y()), 0.0f,
+            static_cast<float>(menu_page_layout_.max_scroll_px));
+        if (std::fabs(next_scroll - menu_scroll_y_) >= 0.5f) {
+          menu_scroll_y_ = next_scroll;
+          update_screen_locked();
+        }
+      }
+      continue;
+    } else if (evt.type() == EventType::TOUCH_DRAG_END) {
+      float vel = -static_cast<float>(evt.pos().y());  // positive = scroll down
+      if (menu_ && !menu_->IsMain() && menu_page_layout_.max_scroll_px > 0) {
+        // 1. Inertial fling deceleration.
+        for (int f = 0; f < 24 && std::fabs(vel) > 80.0f; ++f) {
+          std::lock_guard<std::mutex> lg(updateMutex);
+          const float next = std::clamp(menu_scroll_y_ + vel * 0.016f, 0.0f,
+                                        static_cast<float>(menu_page_layout_.max_scroll_px));
+          if (std::fabs(next - menu_scroll_y_) < 0.5f) break;
+          menu_scroll_y_ = next;
+          update_screen_locked();
+          vel *= 0.85f;
+          usleep(14000);
+        }
+        // 2. SettingsLib/Spa settleAppBar(): snap half-collapsed TopAppBar cleanly.
+        const float collapse = static_cast<float>(menu_page_layout_.collapse_range_px);
+        if (collapse > 1.0f && menu_scroll_y_ > 1.0f && menu_scroll_y_ < collapse - 1.0f) {
+          const float target = (menu_scroll_y_ < collapse * 0.5f) ? 0.0f : collapse;
+          const float start = menu_scroll_y_;
+          constexpr int kSnapFrames = 8;
+          for (int f = 1; f <= kSnapFrames; ++f) {
+            const float u = static_cast<float>(f) / static_cast<float>(kSnapFrames);
+            const float ease = 1.0f - (1.0f - u) * (1.0f - u) * (1.0f - u);
+            std::lock_guard<std::mutex> lg(updateMutex);
+            menu_scroll_y_ = start + (target - start) * ease;
+            update_screen_locked();
+            usleep(14000);
+          }
+        }
+      }
+      continue;
+    } else if (evt.type() == EventType::TOUCH) {
       int touch_sel = SelectMenu(evt.pos());
       if (touch_sel < 0) {
         action = touch_sel;

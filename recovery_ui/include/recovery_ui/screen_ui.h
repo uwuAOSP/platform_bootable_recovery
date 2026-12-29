@@ -519,6 +519,7 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   recovery_ui::ui::MenuToggleState menu_toggle_state_{};
   recovery_ui::ui::MenuToggleState menu_toggle_target_{};
   bool menu_toggle_anim_pending_ = false;
+  float menu_scroll_y_ = 0.0f;
 
   // current_icon_ points to one of the frames in intro_frames_ or loop_frames_, indexed by
   // current_frame_, or error_icon_.
