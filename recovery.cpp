@@ -45,7 +45,6 @@
 #include <android-base/stringprintf.h>
 #include <android-base/strings.h>
 #include <android-base/unique_fd.h>
-#include <cutils/properties.h> /* for property_list */
 #include <fs_mgr/roots.h>
 #include <volume_manager/VolumeManager.h>
 #include <ziparchive/zip_archive.h>
@@ -897,10 +896,6 @@ change_menu:
   }
 }
 
-static void print_property(const char* key, const char* name, void* /* cookie */) {
-  printf("%s=%s\n", key, name);
-}
-
 static bool IsBatteryOk(int* required_battery_level) {
   // GmsCore enters recovery mode to install package when having enough battery percentage.
   // Normally, the threshold is 40% without charger and 20% with charger. So we check the battery
@@ -1115,9 +1110,6 @@ Device::BuiltinAction start_recovery(Device* device, const std::vector<std::stri
     printf(" \"%s\"", arg.c_str());
   }
   printf("\n\n");
-
-  property_list(print_property, nullptr);
-  printf("\n");
 
   InstallResult status = INSTALL_SUCCESS;
   // next_action indicates the next target to reboot into upon finishing the install. It could be
