@@ -20,6 +20,7 @@
 #include <android-base/parseint.h>
 #include <android-base/properties.h>
 #include <android-base/strings.h>
+#include <cutils/properties.h>
 #endif
 
 #include "recovery_ui/ui/scaffold.h"
@@ -264,6 +265,47 @@ DeviceInfoData DeviceInfoPage::Collect(int screen_w, int screen_h) {
   return data;
 }
 
+std::vector<std::string> DeviceInfoPage::CollectAllProperties() {
+  std::vector<std::string> props;
+#ifdef __ANDROID__
+  property_list(
+      [](const char* key, const char* value, void* cookie) {
+        auto* out = static_cast<std::vector<std::string>*>(cookie);
+        out->push_back(std::string(key ? key : "") + " = " + (value ? value : ""));
+      },
+      &props);
+  std::sort(props.begin(), props.end());
+#else
+  props = {
+      "ro.board.platform = kalama",
+      "ro.boot.bootloader = PJE110_15.0.0.820",
+      "ro.boot.dynamic_partitions = true",
+      "ro.boot.hardware = qcom",
+      "ro.boot.serialno = 8f3c29a1",
+      "ro.boot.slot_suffix = _a",
+      "ro.boot.verifiedbootstate = orange",
+      "ro.build.display.id = uwuAOSP_astonc-user 17 CP2A.260605.016",
+      "ro.build.fingerprint = OnePlus/PJE110/OP594DL1:17/CP2A.260605.016:user/release-keys",
+      "ro.build.product = astonc",
+      "ro.build.type = user",
+      "ro.build.version.release = 17",
+      "ro.build.version.security_patch = 2026-12-05",
+      "ro.crypto.state = encrypted",
+      "ro.hardware = qcom",
+      "ro.product.brand = OnePlus",
+      "ro.product.device = astonc",
+      "ro.product.manufacturer = OnePlus",
+      "ro.product.model = OnePlus Ace 3",
+      "ro.recovery.usb.vid = 22d9",
+      "ro.serialno = 8f3c29a1",
+      "ro.uwuaosp.version = 17.0.205",
+      "sys.usb.config = adb",
+      "sys.usb.controller = a600000.dwc3",
+  };
+#endif
+  return props;
+}
+
 void DeviceInfoPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int margin_y,
                           const DeviceInfoData& data, float scroll_offset_px,
                           MenuPageLayout* out_layout) {
@@ -340,6 +382,15 @@ void DeviceInfoPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int 
     }
   }
 
+  // Interactive bottom card: "System properties" -> searchable properties page.
+  doc_y += section_gap;
+  const int props_header_y = doc_y;
+  headers.push_back(LaidOutHeader{props_header_y, "Properties"});
+  doc_y += section_h + section_label_gap;
+  const int props_card_y = doc_y;
+  const int props_card_h = canvas.Dp(66);
+  doc_y += props_card_h;
+
   const int total_doc_bottom = doc_y + bottom_safe_pad;
   const int content_max_scroll = std::max(0, total_doc_bottom - canvas.Height());
   const int max_scroll_px = std::max(collapse_range_px, content_max_scroll);
@@ -404,6 +455,32 @@ void DeviceInfoPage::Draw(Canvas& canvas, const Theme& theme, int margin_x, int 
     canvas.DrawText(fitted_value, pad_x + card_pad_x, top_text_y + label_h + line_gap, value_px,
                     text::Typeface::kGoogleSansFlex, text::Weight::kRegular,
                     r.field->accent_value ? theme.primary : theme.text_secondary);
+  }
+
+  // Draw the bottom "System properties" navigation preference card.
+  const int py = props_card_y - scroll_i;
+  if (py + props_card_h >= pinned_bottom && py <= canvas.Height()) {
+    const Rect pcard{pad_x, py, usable_w, props_card_h};
+    canvas.FillRoundedRect(pcard, CornerRadii::Uniform(outer_r), theme.surface);
+    const int chev_d = canvas.Dp(24);
+    const int chev_cx = pcard.Right() - card_pad_x - chev_d / 2;
+    const int max_pw = (chev_cx - chev_d / 2) - (pad_x + card_pad_x) - canvas.Dp(10);
+    const int ptext_y = py + (props_card_h - text_block_h) / 2;
+    canvas.DrawText(EllipsizeText(canvas, "System properties", max_pw, label_px,
+                                  text::Typeface::kGoogleSansFlex, text::Weight::kMedium),
+                    pad_x + card_pad_x, ptext_y, label_px, text::Typeface::kGoogleSansFlex,
+                    text::Weight::kMedium, theme.text_primary);
+    canvas.DrawText(EllipsizeText(canvas, "View and search all system properties", max_pw, value_px,
+                                  text::Typeface::kGoogleSansFlex, text::Weight::kRegular),
+                    pad_x + card_pad_x, ptext_y + label_h + line_gap, value_px,
+                    text::Typeface::kGoogleSansFlex, text::Weight::kRegular, theme.text_secondary);
+    DrawChevronBadge(canvas, theme, chev_cx, py + props_card_h / 2, chev_d);
+    if (out_layout) {
+      const Rect hit = pcard.Intersect(viewport);
+      if (!hit.Empty()) {
+        out_layout->items.push_back(MenuHitItem{hit, kPropsItemIndex});
+      }
+    }
   }
 
   // Right-edge scrollbar when content overflows.

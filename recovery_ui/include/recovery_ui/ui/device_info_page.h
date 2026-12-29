@@ -37,9 +37,13 @@ struct DeviceInfoData {
 
 class DeviceInfoPage {
  public:
+  static constexpr int kPropsItemIndex = 0;
+
   // Collects live device/hardware/slot/battery info on Android (or representative mock info on host).
   static DeviceInfoData Collect(int screen_w, int screen_h);
   static DeviceInfoSummary CollectSummary();
+  // Enumerates all system properties sorted alphabetically as "key = value".
+  static std::vector<std::string> CollectAllProperties();
 
   // Draws the SettingsLib/Spa-styled scrollable Device info page with collapsing LargeTopAppBar.
   static void Draw(Canvas& canvas, const Theme& theme, int margin_x, int margin_y,

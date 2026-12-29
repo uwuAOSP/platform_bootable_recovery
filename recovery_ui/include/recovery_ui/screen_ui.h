@@ -363,6 +363,7 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   void CheckFontsAndIcons();
   void RunTerminal();
   void ShowDeviceInfo();
+  void ShowLogLines(const std::string& title, std::vector<std::string> lines);
   void DrawHomePageLocked(int selection);
   void DrawMenuPageLocked(TextMenu* text_menu);
   void DrawFastbootdPageLocked(TextMenu* text_menu);

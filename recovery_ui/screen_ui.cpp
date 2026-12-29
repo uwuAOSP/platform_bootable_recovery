@@ -2013,9 +2013,8 @@ void ScreenRecoveryUI::ShowFile(const std::string& filename) {
     return;
   }
 
-  recovery_ui::ui::LogViewerState state;
   const size_t slash = filename.find_last_of('/');
-  state.title = (slash != std::string::npos) ? filename.substr(slash + 1) : filename;
+  const std::string title = (slash != std::string::npos) ? filename.substr(slash + 1) : filename;
 
   // Read up to the last 2 MB of the log file so huge logs open instantaneously.
   struct stat sb {};
@@ -2025,12 +2024,13 @@ void ScreenRecoveryUI::ShowFile(const std::string& filename) {
     while ((ch = getc(fp.get())) != EOF && ch != '\n') {}
   }
 
+  std::vector<std::string> lines;
   std::string line;
   int ch;
   while ((ch = getc(fp.get())) != EOF) {
     if (ch == '\r') continue;
     if (ch == '\n') {
-      state.lines.push_back(std::move(line));
+      lines.push_back(std::move(line));
       line.clear();
     } else if (ch >= 32 && ch <= 126) {
       line.push_back(static_cast<char>(ch));
@@ -2039,8 +2039,15 @@ void ScreenRecoveryUI::ShowFile(const std::string& filename) {
     }
   }
   if (!line.empty()) {
-    state.lines.push_back(std::move(line));
+    lines.push_back(std::move(line));
   }
+  ShowLogLines(title, std::move(lines));
+}
+
+void ScreenRecoveryUI::ShowLogLines(const std::string& title, std::vector<std::string> lines) {
+  recovery_ui::ui::LogViewerState state;
+  state.title = title;
+  state.lines = std::move(lines);
 
   recovery_ui::ui::VirtualKeyboard keyboard;
   recovery_ui::ui::LogViewerLayout layout{};
@@ -2428,6 +2435,43 @@ void ScreenRecoveryUI::ShowDeviceInfo() {
       if (layout.back_bounds.Contains(point.x(), point.y())) {
         recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kClick);
         break;
+      }
+      for (const auto& hit : layout.items) {
+        if (hit.index == recovery_ui::ui::DeviceInfoPage::kPropsItemIndex &&
+            hit.bounds.Contains(point.x(), point.y())) {
+          recovery_ui::ui::Haptics::Perform(recovery_ui::ui::HapticEffect::kClick);
+          std::unique_ptr<GRSurface> saved_parent;
+          {
+            std::lock_guard<std::mutex> lg(updateMutex);
+            saved_parent = std::move(underlying_page_frame_);
+            recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+            recovery_ui::ui::DeviceInfoPage::Draw(canvas, recovery_ui::ui::DefaultTheme(),
+                                                  margin_width_, margin_height_, data, scroll_y,
+                                                  &layout);
+            last_page_frame_ = gr_capture_frame();
+            next_transition_pop_ = false;
+          }
+          ShowLogLines("System properties",
+                       recovery_ui::ui::DeviceInfoPage::CollectAllProperties());
+          {
+            std::lock_guard<std::mutex> lg(updateMutex);
+            recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+            recovery_ui::ui::DeviceInfoPage::Draw(canvas, recovery_ui::ui::DefaultTheme(),
+                                                  margin_width_, margin_height_, data, scroll_y,
+                                                  &layout);
+            auto to_frame = gr_capture_frame();
+            if (last_page_frame_ && to_frame) {
+              recovery_ui::ui::PageTransition::Play(last_page_frame_.get(), to_frame.get(),
+                                                    recovery_ui::ui::TransitionType::kPop);
+            } else {
+              gr_flip();
+            }
+            last_page_frame_.reset();
+            next_transition_pop_ = false;
+            underlying_page_frame_ = std::move(saved_parent);
+          }
+          break;
+        }
       }
     }
   }
