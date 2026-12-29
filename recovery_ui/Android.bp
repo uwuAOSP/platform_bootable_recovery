@@ -59,6 +59,7 @@ cc_library {
         "screen_ui.cpp",
         "stub_ui.cpp",
         "ui.cpp",
+        "ui/back_panel.cpp",
         "ui/canvas.cpp",
         "ui/device_info_page.cpp",
         "ui/fastbootd_page.cpp",

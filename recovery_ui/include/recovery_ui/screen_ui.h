@@ -594,6 +594,7 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   void SetLocale(const std::string&);
 
   std::unique_ptr<GRSurface> last_page_frame_;
+  std::unique_ptr<GRSurface> underlying_page_frame_;
   bool next_transition_pop_ = false;
 
   // Display the background texts for "erasing", "error", "no_command" and "installing" for the

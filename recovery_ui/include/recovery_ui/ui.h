@@ -112,6 +112,8 @@ class RecoveryUI {
     TOUCH,
     TOUCH_DRAG,
     TOUCH_DRAG_END,
+    EDGE_BACK,
+    EDGE_BACK_END,
   };
 
   class InputEvent {
@@ -327,6 +329,8 @@ class RecoveryUI {
   void EnqueueTouch(const Point& pos);
   void EnqueueTouchDrag(int dy);
   void EnqueueTouchDragEnd(int velocity_y);
+  void EnqueueEdgeBack(int signed_pull_and_trig, int touch_y);
+  void EnqueueEdgeBackEnd(int triggered, int touch_y);
 
   // The normal and dimmed brightness percentages (default: 50 and 25, which means 50% and 25% of
   // the max_brightness). Because the absolute values may vary across devices. These two values can
@@ -417,10 +421,16 @@ class RecoveryUI {
   Point touch_max_;
   Point touch_min_;
   bool touch_dragging_ = false;
+  int touch_start_screen_x_ = 0;
   int touch_start_screen_y_ = 0;
   int touch_drag_prev_y_ = 0;
   float touch_vel_y_ = 0.0f;
   int64_t touch_last_ns_ = 0;
+  bool edge_back_candidate_ = false;
+  bool edge_back_from_left_ = true;
+  bool edge_back_active_ = false;
+  bool edge_back_triggered_ = false;
+  int edge_back_max_pull_ = 0;
   std::vector<vkey_t> virtual_keys_;
   bool is_bootreason_recovery_ui_;
 

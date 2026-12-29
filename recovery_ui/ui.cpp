@@ -272,6 +272,22 @@ void RecoveryUI::CalibrateTouch(int fd) {
   }
 }
 
+static int TouchScreenX(const Point& raw) {
+  const double scaleX = static_cast<double>(raw.x()) / std::max(1, gr_fb_width_real());
+  const double scaleY = static_cast<double>(raw.y()) / std::max(1, gr_fb_height_real());
+  switch (gr_touch_rotation()) {
+    case GRRotation::NONE:
+      return static_cast<int>(gr_fb_width_real() * scaleX);
+    case GRRotation::RIGHT:
+      return static_cast<int>(gr_fb_width_real() * scaleY);
+    case GRRotation::DOWN:
+      return static_cast<int>(gr_fb_width_real() - (gr_fb_width_real() * scaleX));
+    case GRRotation::LEFT:
+      return static_cast<int>(gr_fb_width_real() - (gr_fb_width_real() * scaleY));
+  }
+  return raw.x();
+}
+
 static int TouchScreenY(const Point& raw) {
   const double scaleX = static_cast<double>(raw.x()) / std::max(1, gr_fb_width_real());
   const double scaleY = static_cast<double>(raw.y()) / std::max(1, gr_fb_height_real());
@@ -291,24 +307,73 @@ static int TouchScreenY(const Point& raw) {
 void RecoveryUI::OnTouchPress() {
   touch_start_ = touch_track_ = touch_pos_;
   touch_dragging_ = false;
+  touch_start_screen_x_ = TouchScreenX(touch_pos_);
   touch_start_screen_y_ = TouchScreenY(touch_pos_);
   touch_drag_prev_y_ = touch_start_screen_y_;
   touch_vel_y_ = 0.0f;
   touch_last_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(
                        std::chrono::steady_clock::now().time_since_epoch())
                        .count();
+
+  // AOSP Edge Back gesture trigger zone: ~24dp from left or right screen edge.
+  const int fb_w = std::max(1, gr_fb_width_real());
+  const int fb_h = std::max(1, gr_fb_height_real());
+  const float dp = static_cast<float>(std::min(fb_w, fb_h)) / 380.0f;
+  const int edge_zone = std::max(24, static_cast<int>(24.0f * dp));
+  edge_back_active_ = false;
+  edge_back_triggered_ = false;
+  edge_back_max_pull_ = 0;
+  if (touch_start_screen_x_ <= edge_zone) {
+    edge_back_candidate_ = true;
+    edge_back_from_left_ = true;
+  } else if (touch_start_screen_x_ >= fb_w - edge_zone) {
+    edge_back_candidate_ = true;
+    edge_back_from_left_ = false;
+  } else {
+    edge_back_candidate_ = false;
+  }
 }
 
 void RecoveryUI::OnTouchTrack() {
   if (touch_pos_.y() <= gr_fb_height_real()) {
+    const int screen_x = TouchScreenX(touch_pos_);
     const int screen_y = TouchScreenY(touch_pos_);
-    const int touch_slop =
-        std::max(16, std::min(gr_fb_width_real(), gr_fb_height_real()) / 40);
+    const int fb_w = std::max(1, gr_fb_width_real());
+    const int fb_h = std::max(1, gr_fb_height_real());
+    const float dp = static_cast<float>(std::min(fb_w, fb_h)) / 380.0f;
+    const int touch_slop = std::max(16, static_cast<int>(9.0f * dp));
     const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                                std::chrono::steady_clock::now().time_since_epoch())
                                .count();
 
+    // 1. Check horizontal edge-back gesture first when touch started on left/right edge.
+    if (edge_back_candidate_ && !touch_dragging_) {
+      const int inward_dx = edge_back_from_left_ ? (screen_x - touch_start_screen_x_)
+                                                 : (touch_start_screen_x_ - screen_x);
+      const int abs_dy = std::abs(screen_y - touch_start_screen_y_);
+      if (!edge_back_active_ && inward_dx >= touch_slop && inward_dx > abs_dy) {
+        edge_back_active_ = true;
+      }
+      if (edge_back_active_) {
+        const int pull = std::max(0, inward_dx);
+        edge_back_max_pull_ = std::max(edge_back_max_pull_, pull);
+        const int trig_px = std::max(24, static_cast<int>(16.0f * dp));
+        const int deact_px = std::max(48, static_cast<int>(32.0f * dp));
+        if (!edge_back_triggered_ && pull >= trig_px) {
+          edge_back_triggered_ = true;
+        } else if (edge_back_triggered_ && pull + deact_px < edge_back_max_pull_) {
+          edge_back_triggered_ = false;
+          edge_back_max_pull_ = pull;
+        }
+        const int packed = (std::min(pull, 32767)) | (edge_back_from_left_ ? (1 << 16) : 0) |
+                           (edge_back_triggered_ ? (1 << 17) : 0);
+        EnqueueEdgeBack(packed, screen_y);
+        return;
+      }
+    }
+
     if (!touch_dragging_ && std::abs(screen_y - touch_start_screen_y_) >= touch_slop) {
+      edge_back_candidate_ = false;
       touch_dragging_ = true;
       touch_drag_prev_y_ = screen_y;
       touch_last_ns_ = now_ns;
@@ -344,6 +409,16 @@ void RecoveryUI::OnTouchRelease() {
         ProcessKey(vk.keycode, 0);  // and release it
       }
     }
+    return;
+  }
+
+  if (edge_back_active_) {
+    const bool trig = edge_back_triggered_;
+    const int sy = TouchScreenY(touch_pos_);
+    edge_back_active_ = false;
+    edge_back_candidate_ = false;
+    edge_back_triggered_ = false;
+    EnqueueEdgeBackEnd(trig ? 1 : 0, sy);
     return;
   }
 
@@ -632,6 +707,31 @@ void RecoveryUI::EnqueueTouchDragEnd(int velocity_y) {
   const int queue_max = sizeof(event_queue) / sizeof(event_queue[0]);
   if (event_queue_len < queue_max) {
     event_queue[event_queue_len++] = InputEvent(EventType::TOUCH_DRAG_END, Point(0, velocity_y));
+    event_queue_cond.notify_one();
+  }
+}
+
+void RecoveryUI::EnqueueEdgeBack(int signed_pull_and_trig, int touch_y) {
+  std::lock_guard<std::mutex> lg(event_queue_mutex);
+  if (event_queue_len > 0 && event_queue[event_queue_len - 1].type() == EventType::EDGE_BACK) {
+    event_queue[event_queue_len - 1] =
+        InputEvent(EventType::EDGE_BACK, Point(signed_pull_and_trig, touch_y));
+    return;
+  }
+  const int queue_max = sizeof(event_queue) / sizeof(event_queue[0]);
+  if (event_queue_len < queue_max) {
+    event_queue[event_queue_len++] =
+        InputEvent(EventType::EDGE_BACK, Point(signed_pull_and_trig, touch_y));
+    event_queue_cond.notify_one();
+  }
+}
+
+void RecoveryUI::EnqueueEdgeBackEnd(int triggered, int touch_y) {
+  std::lock_guard<std::mutex> lg(event_queue_mutex);
+  const int queue_max = sizeof(event_queue) / sizeof(event_queue[0]);
+  if (event_queue_len < queue_max) {
+    event_queue[event_queue_len++] =
+        InputEvent(EventType::EDGE_BACK_END, Point(triggered, touch_y));
     event_queue_cond.notify_one();
   }
 }
