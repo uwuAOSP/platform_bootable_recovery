@@ -35,65 +35,6 @@
 // From minui/minui.h.
 class GRSurface;
 
-enum class UIElement {
-  BATTERY_LOW,
-  HEADER,
-  MENU,
-  MENU_BG,
-  MENU_SEL_BG,
-  MENU_SEL_BG_ACTIVE,
-  MENU_SEL_FG,
-  SCROLLBAR,
-  LOG,
-  TEXT_FILL,
-  INFO
-};
-
-// Interface to draw the UI elements on the screen.
-class DrawInterface {
- public:
-  virtual ~DrawInterface() = default;
-
-  // Sets the color to the predefined value for |element|.
-  virtual void SetColor(UIElement element) const = 0;
-
-  // Draws a highlight bar at (x, y) - (x + width, y + height).
-  virtual void DrawHighlightBar(int x, int y, int width, int height) const = 0;
-
-  // Draws a horizontal rule at Y. Returns the offset it should be moving along Y-axis.
-  virtual int DrawHorizontalRule(int y) const = 0;
-
-  // Draws a vertical line from y to y + height, on the right of the screen.
-  virtual void DrawScrollBar(int y, int height) const = 0;
-
-  // Draws a line of text. Returns the offset it should be moving along Y-axis.
-  virtual int DrawTextLine(int x, int y, const std::string& line, bool bold) const = 0;
-
-  // Draws surface portion (sx, sy, w, h) at screen location (dx, dy).
-  virtual void DrawSurface(const GRSurface* surface, int sx, int sy, int w, int h, int dx,
-                           int dy) const = 0;
-
-  // Draws rectangle at (x, y) - (x + w, y + h).
-  virtual void DrawFill(int x, int y, int w, int h) const = 0;
-
-  // Draws given surface (surface->pixel_bytes = 1) as text at (x, y).
-  virtual void DrawTextIcon(int x, int y, const GRSurface* surface) const = 0;
-
-  // Draws multiple text lines. Returns the offset it should be moving along Y-axis.
-  virtual int DrawTextLines(int x, int y, const std::vector<std::string>& lines) const = 0;
-
-  // Similar to DrawTextLines() to draw multiple text lines, but additionally wraps long lines. It
-  // keeps symmetrical margins of 'x' at each end of a line. Returns the offset it should be moving
-  // along Y-axis.
-  virtual int DrawWrappedTextLines(int x, int y, const std::vector<std::string>& lines) const = 0;
-
-  virtual int MenuCharHeight() const = 0;
-  virtual int MenuCharWidth() const = 0;
-  virtual int MenuItemPadding() const = 0;
-  virtual int MenuItemSpacing() const = 0;
-  virtual int MenuItemHeight() const = 0;
-};
-
 class TextMenu;
 
 // Interface for classes that maintain the menu selection and display.
@@ -113,41 +54,30 @@ class Menu {
   virtual int SelectVisible(int relative_sel) = 0;
   // Scroll the menu by updown, if scrollable
   virtual int Scroll(int updown) = 0;
-  // Displays the menu headers on the screen at offset x, y
-  virtual int DrawHeader(int x, int y) const = 0;
-  // Iterates over the menu items and displays each of them at offset x, y.
-  virtual int DrawItems(int x, int y, int screen_width, bool long_press) const = 0;
   virtual size_t ItemsCount() const = 0;
   virtual bool IsMain() const = 0;
-  virtual void SetMenuHeight(int height) = 0;
 
  protected:
-  Menu(size_t initial_selection, const DrawInterface& draw_func);
+  explicit Menu(size_t initial_selection);
   // Current menu selection.
   int selection_;
-  // Reference to the class that implements all the draw functions.
-  const DrawInterface& draw_funcs_;
 };
 
 // This class uses strings as the menu header and items.
 class TextMenu : public Menu {
  public:
-  // Constructs a Menu instance with the given |headers|, |items| and properties. Sets the initial
-  // selection to |initial_selection|.
-  TextMenu(bool wrappable, size_t max_length,
-           const std::vector<std::string>& headers, const std::vector<std::string>& items,
-           size_t initial_selection, int char_height, const DrawInterface& draw_funcs);
+  // Constructs a Menu instance with the given |headers|, |items| and initial selection.
+  TextMenu(bool wrappable, const std::vector<std::string>& headers,
+           const std::vector<std::string>& items, size_t initial_selection);
 
   int Select(int sel) override;
   int SelectVisible(int relative_sel) override;
   int Scroll(int updown) override;
-  int DrawHeader(int x, int y) const override;
-  int DrawItems(int x, int y, int screen_width, bool long_press) const override;
   size_t ItemsCount() const override;
 
   bool IsMain() const override {
     // Main menus have no headers
-    return text_headers_.size() == 0;
+    return text_headers_.empty();
   }
 
   bool wrappable() const {
@@ -160,17 +90,6 @@ class TextMenu : public Menu {
   // Returns the index of the last menu item + 1.
   size_t MenuEnd() const;
 
-  // Menu example:
-  // info:                           Lineage Recovery
-  //                                 ....
-  // help messages:                  Swipe up/down to move
-  //                                 Swipe left/right to select
-  // empty line (horizontal rule):
-  // menu headers:                   Select file to view
-  // menu items:                     /cache/recovery/last_log
-  //                                 /cache/recovery/last_log.1
-  //                                 /cache/recovery/last_log.2
-  //                                 ...
   const std::vector<std::string>& text_headers() const;
   std::string TextItem(size_t index) const;
 
@@ -185,7 +104,6 @@ class TextMenu : public Menu {
   void SetMaxDisplayItems(size_t count) {
     if (count == 0) count = 1;
     max_display_items_ = count;
-    calibrated_height_ = true;
     if (selection_ >= 0) {
       const size_t sel = static_cast<size_t>(selection_);
       if (sel < menu_start_) {
@@ -196,88 +114,20 @@ class TextMenu : public Menu {
     }
   }
 
-  // The number of displayable items is only known after we started drawing the menu (to consider logo, header, etc.)
-  // Make it settable after the menu is created
-  void SetMenuHeight(int height) {
-    if (!calibrated_height_) {
-      max_display_items_ = (height + draw_funcs_.MenuItemSpacing()) /
-                           (draw_funcs_.MenuItemHeight() + draw_funcs_.MenuItemSpacing());
-      menu_start_ = std::max(0, (int)selection_ - (int)max_display_items_ + 1);
-      calibrated_height_ = true;
-    }
-  }
-
  private:
-  // The menu is scrollable to display more items. Used on wear devices who have smaller screens.
   const bool wrappable_;
-  // Did we compute our max height already?
-  bool calibrated_height_;
   // The max number of menu items to fit vertically on a screen.
   size_t max_display_items_;
-  // The length of each item to fit horizontally on a screen.
-  const size_t max_item_length_;
   // The menu headers.
   std::vector<std::string> text_headers_;
-  // The actual menu items trimmed to fit the given properties.
+  // The menu items.
   std::vector<std::string> text_items_;
   // The first item to display on the screen.
   size_t menu_start_;
-
-  // Height in pixels of each character.
-  int char_height_;
 };
 
-class MenuDrawFunctions : public DrawInterface {
- public:
-  MenuDrawFunctions(const DrawInterface& wrappee);
-  void SetColor(UIElement e) const override {
-    wrappee_.SetColor(e);
-  }
-  void DrawHighlightBar(int x, int y, int width, int height) const override {
-    wrappee_.DrawHighlightBar(x, y, width, height);
-  };
-  void DrawScrollBar(int y, int height) const override {
-    wrappee_.DrawScrollBar(y, height);
-  }
-  int DrawHorizontalRule(int y) const override {
-    return wrappee_.DrawHorizontalRule(y);
-  }
-  void DrawSurface(const GRSurface* surface, int sx, int sy, int w, int h, int dx,
-                   int dy) const override {
-    wrappee_.DrawSurface(surface, sx, sy, w, h, dx, dy);
-  }
-  void DrawFill(int x, int y, int w, int h) const override {
-    wrappee_.DrawFill(x, y, w, h);
-  }
-  void DrawTextIcon(int x, int y, const GRSurface* surface) const override {
-    wrappee_.DrawTextIcon(x, y, surface);
-  }
-  int MenuCharHeight() const override {
-    return wrappee_.MenuCharHeight();
-  };
-  int MenuCharWidth() const override {
-    return wrappee_.MenuCharWidth();
-  };
-  int MenuItemPadding() const override {
-    return wrappee_.MenuItemPadding();
-  };
-  int MenuItemSpacing() const override {
-    return wrappee_.MenuItemSpacing();
-  };
-  int MenuItemHeight() const override {
-    return wrappee_.MenuItemHeight();
-  };
-  int DrawTextLine(int x, int y, const std::string& line, bool bold) const override;
-  int DrawTextLines(int x, int y, const std::vector<std::string>& lines) const override;
-  int DrawWrappedTextLines(int x, int y, const std::vector<std::string>& lines) const override;
-
- private:
-  const DrawInterface& wrappee_;
-};
-
-// Implementation of RecoveryUI appropriate for devices with a screen
-// (shows an icon + a progress bar, text logging, menu, etc.)
-class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
+// Implementation of RecoveryUI appropriate for devices with a screen.
+class ScreenRecoveryUI : public RecoveryUI {
  public:
   ScreenRecoveryUI();
   ~ScreenRecoveryUI() override;
@@ -311,7 +161,8 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   // menu display
   size_t ShowMenu(const std::vector<std::string>& headers, const std::vector<std::string>& items,
                   size_t initial_selection, bool menu_only,
-                  const std::function<int(int, bool)>& key_handler, bool refreshable) override;
+                  const std::function<int(int, bool)>& key_handler,
+                  bool refreshable = false) override;
   void SetTitle(const std::vector<std::string>& lines) override;
 
   void KeyLongPress(int) override;
@@ -340,17 +191,7 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   // For Lid switch handle
   int SetSwCallback(int code, int value) override;
 
-  int MenuItemHeight() const override {
-    return MenuCharHeight() + 2 * MenuItemPadding();
-  }
-
-  int MenuItemSpacing() const override {
-    return 8;
-  }
-
  protected:
-  static constexpr int kMenuIndent = 24;
-
   // The margin that we don't want to use for showing texts (e.g. round screen, or screen with
   // rounded corners).
   const int margin_width_;
@@ -392,8 +233,6 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   void ProgressThreadLoop();
 
   virtual void PrintV(const char*, bool, va_list);
-  void PutChar(char);
-  void ClearText();
 
   int PixelsFromDp(int dp) const;
 
@@ -401,30 +240,6 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   virtual int ScreenWidth() const;
   // Returns pixel height of draw buffer.
   virtual int ScreenHeight() const;
-
-  // Implementation of the draw functions in DrawInterface.
-  void SetColor(UIElement e) const override;
-  void DrawHighlightBar(int x, int y, int width, int height) const override;
-  void DrawScrollBar(int y, int height) const override;
-  int DrawHorizontalRule(int y) const override;
-  void DrawSurface(const GRSurface* surface, int sx, int sy, int w, int h, int dx,
-                   int dy) const override;
-  void DrawFill(int x, int y, int w, int h) const override;
-  void DrawTextIcon(int x, int y, const GRSurface* surface) const override;
-  int DrawTextLine(int x, int y, const std::string& line, bool bold) const override;
-  int DrawTextLines(int x, int y, const std::vector<std::string>& lines) const override;
-  int DrawWrappedTextLines(int x, int y, const std::vector<std::string>& lines) const override;
-  int MenuCharHeight() const override {
-    return menu_char_height_;
-  }
-  int MenuCharWidth() const override {
-    return menu_char_width_;
-  }
-  int MenuItemPadding() const override {
-    return menu_char_height_;
-  }
-
-  std::unique_ptr<MenuDrawFunctions> menu_draw_funcs_;
 
   std::array<recovery_ui::ui::Rect, 7> home_card_bounds_{};
   recovery_ui::ui::MenuPageLayout menu_page_layout_{};
@@ -460,8 +275,6 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
 
   int char_width_;
   int char_height_;
-  int menu_char_height_;
-  int menu_char_width_;
 
   // The locale that's used to show the rendered texts.
   std::string locale_;

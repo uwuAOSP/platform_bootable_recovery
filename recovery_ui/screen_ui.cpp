@@ -78,28 +78,20 @@ static double now() {
   return tv.tv_sec + tv.tv_usec / 1000000.0;
 }
 
-Menu::Menu(size_t initial_selection, const DrawInterface& draw_func)
-    : selection_(initial_selection), draw_funcs_(draw_func) {}
+Menu::Menu(size_t initial_selection) : selection_(initial_selection) {}
 
 int Menu::selection() const {
   return selection_;
 }
 
-TextMenu::TextMenu(bool wrappable, size_t max_length,
-                   const std::vector<std::string>& headers, const std::vector<std::string>& items,
-                   size_t initial_selection, int char_height, const DrawInterface& draw_funcs)
-    : Menu(initial_selection, draw_funcs),
+TextMenu::TextMenu(bool wrappable, const std::vector<std::string>& headers,
+                   const std::vector<std::string>& items, size_t initial_selection)
+    : Menu(initial_selection),
       wrappable_(wrappable),
-      calibrated_height_(false),
-      max_item_length_(max_length),
+      max_display_items_(std::max<size_t>(1, items.size())),
       text_headers_(headers),
-      char_height_(char_height) {
-
-  size_t items_count = items.size();
-  for (size_t i = 0; i < items_count; ++i) {
-    text_items_.emplace_back(items[i].substr(0, max_item_length_));
-  }
-
+      text_items_(items),
+      menu_start_(0) {
   CHECK(!text_items_.empty());
 }
 
@@ -187,105 +179,6 @@ int TextMenu::Scroll(int updown) {
   return selection_;
 }
 
-int TextMenu::DrawHeader(int x, int y) const {
-  int offset = 0;
-
-  draw_funcs_.SetColor(UIElement::HEADER);
-  offset += draw_funcs_.DrawWrappedTextLines(x, y + offset, text_headers());
-
-  return offset;
-}
-
-int TextMenu::DrawItems(int x, int y, int screen_width, bool long_press) const {
-  int horizontal_rule_height = 8;
-  int offset = 0;
-  int padding = draw_funcs_.MenuItemPadding();
-  int spacing = draw_funcs_.MenuItemSpacing();
-
-  draw_funcs_.SetColor(UIElement::MENU);
-  offset += horizontal_rule_height + 4;
-
-  int item_container_offset = offset; // store it for drawing scrollbar on most top
-
-  for (size_t i = MenuStart(); i < MenuEnd(); ++i) {
-    const auto selected = i == selection();
-
-    // Draw the highlight bar.
-    draw_funcs_.SetColor(long_press ? UIElement::MENU_SEL_BG_ACTIVE
-                         : selected ? UIElement::MENU_SEL_BG
-                                    : UIElement::MENU_BG);
-
-    int bar_height = padding + char_height_ + padding;
-    draw_funcs_.DrawHighlightBar(padding + x, y + offset, screen_width - (padding + x) * 2, bar_height);
-
-    draw_funcs_.SetColor(selected ? UIElement::MENU_SEL_FG : UIElement::MENU);
-    offset += draw_funcs_.DrawTextLine(padding * 2 + x, y + offset, TextItem(i), false /* bold */);
-    offset += spacing;
-  }
-  offset += horizontal_rule_height;
-
-  std::string unused;
-  if (ItemsOverflow(&unused)) {
-    int container_height = max_display_items_ * (2 * padding + char_height_ + spacing);
-    int bar_height = container_height / (text_items_.size() - max_display_items_ + 1);
-    int start_y = y + item_container_offset + bar_height * menu_start_;
-    draw_funcs_.SetColor(UIElement::SCROLLBAR);
-    draw_funcs_.DrawScrollBar(start_y, bar_height);
-  }
-
-  return offset;
-}
-
-MenuDrawFunctions::MenuDrawFunctions(const DrawInterface& wrappee)
-    : wrappee_(wrappee) {
-}
-
-int MenuDrawFunctions::DrawTextLine(int x, int y, const std::string& line, bool bold) const {
-  gr_text(gr_menu_font(), x, y + MenuItemPadding(), line.c_str(), bold);
-  return 2 * MenuItemPadding() + MenuCharHeight();
-}
-
-int MenuDrawFunctions::DrawTextLines(int x, int y, const std::vector<std::string>& lines) const {
-  int offset = 0;
-  for (const auto& line : lines) {
-    offset += DrawTextLine(x, y + offset, line, false);
-  }
-  return offset;
-}
-
-int MenuDrawFunctions::DrawWrappedTextLines(int x, int y, const std::vector<std::string>& lines) const {
-  const int padding = MenuItemPadding() / 2;
-
-  // Keep symmetrical margins based on the given offset (i.e. x).
-  size_t text_cols = (gr_fb_width() - x * 2) / MenuCharWidth();
-  int offset = 0;
-  for (const auto& line : lines) {
-    size_t next_start = 0;
-    while (next_start < line.size()) {
-      std::string sub = line.substr(next_start, text_cols + 1);
-      if (sub.size() <= text_cols) {
-        next_start += sub.size();
-      } else {
-        // Line too long and must be wrapped to text_cols columns.
-        size_t last_space = sub.find_last_of(" \t\n");
-        if (last_space == std::string::npos) {
-          // No space found, just draw as much as we can.
-          sub.resize(text_cols);
-          next_start += text_cols;
-        } else {
-          sub.resize(last_space);
-          next_start += last_space + 1;
-        }
-      }
-      offset += DrawTextLine(x, y + offset, sub, false) - (2 * MenuItemPadding() - padding);
-    }
-  }
-  if (!lines.empty()) {
-    offset += 2 * MenuItemPadding() - padding;
-  }
-  return offset;
-}
-
 constexpr int kDefaultMarginHeight = 0;
 constexpr int kDefaultMarginWidth = 0;
 constexpr int kDefaultAnimationFps = 30;
@@ -339,67 +232,6 @@ ScreenRecoveryUI::~ScreenRecoveryUI() {
 
 int ScreenRecoveryUI::PixelsFromDp(int dp) const {
   return dp * density_;
-}
-
-/* recovery dark:  #7C4DFF
-   recovery light: #F890FF
-   fastbootd dark: #E65100
-   fastboot light: #FDD835 */
-void ScreenRecoveryUI::SetColor(UIElement e) const {
-  switch (e) {
-    case UIElement::BATTERY_LOW:
-      if (fastbootd_logo_enabled_)
-        gr_color(0xfd, 0x35, 0x35, 255);
-      else
-        gr_color(0xc7, 0x15, 0x85, 255);
-      break;
-    case UIElement::INFO:
-      if (fastbootd_logo_enabled_)
-        gr_color(0xfd, 0xd8, 0x35, 255);
-      else
-        gr_color(0xf8, 0x90, 0xff, 255);
-      break;
-    case UIElement::HEADER:
-      if (fastbootd_logo_enabled_)
-        gr_color(0xfd, 0xd8,0x35, 255);
-      else
-        gr_color(0xf8, 0x90, 0xff, 255);
-      break;
-    case UIElement::MENU:
-      gr_color(0xd8, 0xd8, 0xd8, 255);
-      break;
-    case UIElement::MENU_BG:
-      if (fastbootd_logo_enabled_)
-        gr_color(0xe6 * 0.20, 0x51 * 0.20, 0x00 * 0.20, 255);
-      else
-        gr_color(0x7c * 0.20, 0x4d * 0.20, 0xff * 0.20, 255);
-      break;
-    case UIElement::MENU_SEL_BG:
-    case UIElement::SCROLLBAR:
-      if (fastbootd_logo_enabled_)
-        gr_color(0xe6, 0x51, 0x00, 255);
-      else
-        gr_color(0x7c, 0x4d, 0xff, 255);
-      break;
-    case UIElement::MENU_SEL_BG_ACTIVE:
-      gr_color(0, 156, 100, 255);
-      break;
-    case UIElement::MENU_SEL_FG:
-      if (fastbootd_logo_enabled_)
-        gr_color(0, 0, 0, 255);
-      else
-        gr_color(0xd8, 0xd8, 0xd8, 255);
-      break;
-    case UIElement::LOG:
-      gr_color(196, 196, 196, 255);
-      break;
-    case UIElement::TEXT_FILL:
-      gr_color(0, 0, 0, 160);
-      break;
-    default:
-      gr_color(255, 255, 255, 255);
-      break;
-  }
 }
 
 static float SteadyAnimSeconds() {
@@ -532,6 +364,10 @@ void ScreenRecoveryUI::CheckFontsAndIcons() {
 
   FlushKeys();
   int page = 0;
+  auto draw_sys_line = [&](int lx, int ly, const char* s, bool bold) {
+    gr_text(gr_sys_font(), lx, ly, s, bold);
+    return char_height_ + 4;
+  };
   while (true) {
     {
       std::lock_guard<std::mutex> lock(updateMutex);
@@ -539,12 +375,12 @@ void ScreenRecoveryUI::CheckFontsAndIcons() {
       gr_clear();
       const int x = margin_width_;
       int y = margin_height_;
-      SetColor(UIElement::INFO);
-      y += DrawTextLine(x, y, "Typography and icon preview", true);
-      y += DrawTextLine(x, y, "Volume up/down: page   Power: exit", false);
+      gr_color(168, 199, 250, 255);
+      y += draw_sys_line(x, y, "Typography and icon preview", true);
+      y += draw_sys_line(x, y, "Volume up/down: page   Power: exit", false);
 
       if (page == 0) {
-        y += DrawTextLine(x, y, "Outfit / Google Sans Flex — Regular and Bold", true);
+        y += draw_sys_line(x, y, "Outfit / Google Sans Flex — Regular and Bold", true);
         constexpr const char* sample = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
         constexpr const char* sample2 = "abcdefghijklmnopqrstuvwxyz 0123456789";
         constexpr const char* sample3 = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
@@ -558,8 +394,8 @@ void ScreenRecoveryUI::CheckFontsAndIcons() {
             "Outfit Regular", "Outfit Bold", "Google Sans Flex Regular", "Google Sans Flex Bold"};
         for (size_t i = 0; i < variants.size(); ++i) {
           y += 8;
-          SetColor(UIElement::LOG);
-          y += DrawTextLine(x, y, names[i], false);
+          gr_color(196, 196, 196, 255);
+          y += draw_sys_line(x, y, names[i], false);
           gr_color(245, 247, 255, 255);
           const auto [typeface, weight] = variants[i];
           draw_bitmap(recovery_ui::text::Rasterize(sample, size, typeface, weight), x, y);
@@ -571,8 +407,8 @@ void ScreenRecoveryUI::CheckFontsAndIcons() {
         }
       } else {
         const IconVariant variant = page == 1 ? IconVariant::kOutlined : IconVariant::kFilled;
-        y += DrawTextLine(x, y, page == 1 ? "Material Symbols Rounded — Outlined"
-                                         : "Material Symbols Rounded — Filled", true);
+        y += draw_sys_line(x, y, page == 1 ? "Material Symbols Rounded — Outlined"
+                                           : "Material Symbols Rounded — Filled", true);
         const int columns = std::clamp(ScreenWidth() / 110, 2, 8);
         const int cell_width = (ScreenWidth() - 2 * margin_width_) / columns;
         const int icon_size = std::clamp(cell_width / 2, 30, 64);
@@ -585,8 +421,9 @@ void ScreenRecoveryUI::CheckFontsAndIcons() {
           const int cell_y = y + row * row_height;
           draw_bitmap(recovery_ui::text::RasterizeIcon(icons[i], icon_size, variant),
                       cell_x + (cell_width - icon_size) / 2, cell_y);
-          SetColor(UIElement::LOG);
-          DrawTextLine(cell_x, cell_y + icon_size + 4, labels[i], false);
+          gr_color(196, 196, 196, 255);
+          draw_sys_line(cell_x, cell_y + icon_size + 4, labels[i], false);
+          gr_color(245, 247, 255, 255);
         }
       }
       gr_flip();
@@ -905,78 +742,6 @@ int ScreenRecoveryUI::ScreenHeight() const {
   return gr_fb_height();
 }
 
-void ScreenRecoveryUI::DrawSurface(const GRSurface* surface, int sx, int sy, int w, int h, int dx,
-                                   int dy) const {
-  gr_blit(surface, sx, sy, w, h, dx, dy);
-}
-
-int ScreenRecoveryUI::DrawHorizontalRule(int y) const {
-  gr_fill(0, y + 4, ScreenWidth(), y + 6);
-  return 8;
-}
-
-void ScreenRecoveryUI::DrawHighlightBar(int x, int y, int width, int height) const {
-  if (y + height > ScreenHeight())
-    height = ScreenHeight() - y;
-  gr_fill(x, y, x + width, y + height);
-}
-
-void ScreenRecoveryUI::DrawScrollBar(int y, int height) const {
-  int x = ScreenWidth() - margin_width_;
-  int width = 8;
-  gr_fill(x - width, y, x, y + height);
-}
-
-void ScreenRecoveryUI::DrawFill(int x, int y, int w, int h) const {
-  gr_fill(x, y, w, h);
-}
-
-void ScreenRecoveryUI::DrawTextIcon(int x, int y, const GRSurface* surface) const {
-  gr_texticon(x, y, surface);
-}
-
-int ScreenRecoveryUI::DrawTextLine(int x, int y, const std::string& line, bool bold) const {
-  gr_text(gr_sys_font(), x, y, line.c_str(), bold);
-  return char_height_ + 4;
-}
-
-int ScreenRecoveryUI::DrawTextLines(int x, int y, const std::vector<std::string>& lines) const {
-  int offset = 0;
-  for (const auto& line : lines) {
-    offset += DrawTextLine(x, y + offset, line, false);
-  }
-  return offset;
-}
-
-int ScreenRecoveryUI::DrawWrappedTextLines(int x, int y,
-                                           const std::vector<std::string>& lines) const {
-  // Keep symmetrical margins based on the given offset (i.e. x).
-  size_t text_cols = (ScreenWidth() - x * 2) / char_width_;
-  int offset = 0;
-  for (const auto& line : lines) {
-    size_t next_start = 0;
-    while (next_start < line.size()) {
-      std::string sub = line.substr(next_start, text_cols + 1);
-      if (sub.size() <= text_cols) {
-        next_start += sub.size();
-      } else {
-        // Line too long and must be wrapped to text_cols columns.
-        size_t last_space = sub.find_last_of(" \t\n");
-        if (last_space == std::string::npos) {
-          // No space found, just draw as much as we can.
-          sub.resize(text_cols);
-          next_start += text_cols;
-        } else {
-          sub.resize(last_space);
-          next_start += last_space + 1;
-        }
-      }
-      offset += DrawTextLine(x, y + offset, sub, false);
-    }
-  }
-  return offset;
-}
-
 void ScreenRecoveryUI::SetTitle(const std::vector<std::string>& lines) {
   title_lines_ = lines;
 }
@@ -1214,7 +979,6 @@ bool ScreenRecoveryUI::InitTextParams() {
     return false;
   }
   gr_font_size(gr_sys_font(), &char_width_, &char_height_);
-  gr_font_size(gr_menu_font(), &menu_char_width_, &menu_char_height_);
   text_rows_ = (ScreenHeight() - margin_height_ * 2) / char_height_;
   text_cols_ = (ScreenWidth() - margin_width_ * 2) / char_width_;
   return true;
@@ -1251,7 +1015,6 @@ bool ScreenRecoveryUI::Init(const std::string& locale) {
   if (!InitTextParams()) {
     return false;
   }
-  menu_draw_funcs_ = std::make_unique<MenuDrawFunctions>(*this);
 
   if (blank_unblank_on_init_) {
     gr_fb_blank(true);
@@ -1367,24 +1130,6 @@ void ScreenRecoveryUI::PrintOnScreenOnly(const char* fmt, ...) {
   va_start(ap, fmt);
   PrintV(fmt, false, ap);
   va_end(ap);
-}
-
-void ScreenRecoveryUI::PutChar(char ch) {
-  std::lock_guard<std::mutex> lg(updateMutex);
-  if (ch != '\n') text_[text_row_][text_col_++] = ch;
-  if (ch == '\n' || text_col_ >= text_cols_) {
-    text_col_ = 0;
-    ++text_row_;
-  }
-}
-
-void ScreenRecoveryUI::ClearText() {
-  std::lock_guard<std::mutex> lg(updateMutex);
-  text_col_ = 0;
-  text_row_ = 0;
-  for (size_t i = 0; i < text_rows_; ++i) {
-    memset(text_[i], 0, text_cols_ + 1);
-  }
 }
 
 void ScreenRecoveryUI::ShowFile(const std::string& filename) {
@@ -1883,12 +1628,8 @@ void ScreenRecoveryUI::ShowDeviceInfo() {
 std::unique_ptr<Menu> ScreenRecoveryUI::CreateMenu(const std::vector<std::string>& text_headers,
                                                    const std::vector<std::string>& text_items,
                                                    size_t initial_selection) const {
-  int menu_char_width = MenuCharWidth();
-  int menu_char_height = MenuCharHeight();
-  int menu_cols = (ScreenWidth() - margin_width_*2 - kMenuIndent) / menu_char_width;
   bool wrap_selection = !HasThreeButtons() && !HasTouchScreen();
-  return std::make_unique<TextMenu>(wrap_selection, menu_cols, text_headers, text_items,
-                                    initial_selection, menu_char_height, *menu_draw_funcs_);
+  return std::make_unique<TextMenu>(wrap_selection, text_headers, text_items, initial_selection);
 }
 
 int ScreenRecoveryUI::SelectMenu(int sel) {

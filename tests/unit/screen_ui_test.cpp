@@ -36,44 +36,16 @@
 #include "recovery_ui/device.h"
 #include "recovery_ui/screen_ui.h"
 
+static const std::vector<std::string> MAIN_HEADERS{};
 static const std::vector<std::string> HEADERS{ "header" };
 static const std::vector<std::string> ITEMS{ "item1", "item2", "item3", "item4", "1234567890" };
 
-// TODO(xunchang) check if some draw functions are called when drawing menus.
-class MockDrawFunctions : public DrawInterface {
-  void SetColor(UIElement /* element */) const override {}
-  void DrawHighlightBar(int /* x */, int /* y */, int /* width */,
-                        int /* height */) const override {}
-  int DrawHorizontalRule(int /* y */) const override {
-    return 0;
-  }
-  int DrawTextLine(int /* x */, int /* y */, const std::string& /* line */,
-                   bool /* bold */) const override {
-    return 0;
-  }
-  void DrawSurface(const GRSurface* /* surface */, int /* sx */, int /* sy */, int /* w */,
-                   int /* h */, int /* dx */, int /* dy */) const override {}
-  void DrawFill(int /* x */, int /* y */, int /* w */, int /* h */) const override {}
-  void DrawTextIcon(int /* x */, int /* y */, const GRSurface* /* surface */) const override {}
-  int DrawTextLines(int /* x */, int /* y */,
-                    const std::vector<std::string>& /* lines */) const override {
-    return 0;
-  }
-  int DrawWrappedTextLines(int /* x */, int /* y */,
-                           const std::vector<std::string>& /* lines */) const override {
-    return 0;
-  }
-};
-
-class ScreenUITest : public testing::Test {
- protected:
-  MockDrawFunctions draw_funcs_;
-};
+class ScreenUITest : public testing::Test {};
 
 TEST_F(ScreenUITest, StartPhoneMenuSmoke) {
-  TextMenu menu(false, 10, 20, HEADERS, ITEMS, 0, 20, draw_funcs_);
-  ASSERT_FALSE(menu.scrollable());
-  ASSERT_EQ(HEADERS[0], menu.text_headers()[0]);
+  TextMenu menu(true, MAIN_HEADERS, ITEMS, 0);
+  ASSERT_TRUE(menu.wrappable());
+  ASSERT_TRUE(menu.IsMain());
   ASSERT_EQ(5u, menu.ItemsCount());
 
   std::string message;
@@ -85,40 +57,25 @@ TEST_F(ScreenUITest, StartPhoneMenuSmoke) {
   ASSERT_EQ(0, menu.selection());
 }
 
-TEST_F(ScreenUITest, StartWearMenuSmoke) {
-  TextMenu menu(true, 10, 8, HEADERS, ITEMS, 1, 20, draw_funcs_);
-  ASSERT_TRUE(menu.scrollable());
+TEST_F(ScreenUITest, StartSubMenuSmoke) {
+  TextMenu menu(false, HEADERS, ITEMS, 1);
+  ASSERT_FALSE(menu.wrappable());
+  ASSERT_FALSE(menu.IsMain());
   ASSERT_EQ(HEADERS[0], menu.text_headers()[0]);
   ASSERT_EQ(5u, menu.ItemsCount());
-
-  std::string message;
-  ASSERT_FALSE(menu.ItemsOverflow(&message));
-  for (size_t i = 0; i < menu.ItemsCount() - 1; i++) {
-    ASSERT_EQ(ITEMS[i], menu.TextItem(i));
-  }
-  // Test of the last item is truncated
-  ASSERT_EQ("12345678", menu.TextItem(4));
-  ASSERT_EQ(1, menu.selection());
-}
-
-TEST_F(ScreenUITest, StartPhoneMenuItemsOverflow) {
-  TextMenu menu(false, 1, 20, HEADERS, ITEMS, 0, 20, draw_funcs_);
-  ASSERT_FALSE(menu.scrollable());
-  ASSERT_EQ(1u, menu.ItemsCount());
 
   std::string message;
   ASSERT_FALSE(menu.ItemsOverflow(&message));
   for (size_t i = 0; i < menu.ItemsCount(); i++) {
     ASSERT_EQ(ITEMS[i], menu.TextItem(i));
   }
-
-  ASSERT_EQ(0u, menu.MenuStart());
-  ASSERT_EQ(1u, menu.MenuEnd());
+  ASSERT_EQ(1, menu.selection());
 }
 
-TEST_F(ScreenUITest, StartWearMenuItemsOverflow) {
-  TextMenu menu(true, 1, 20, HEADERS, ITEMS, 0, 20, draw_funcs_);
-  ASSERT_TRUE(menu.scrollable());
+TEST_F(ScreenUITest, StartMenuItemsOverflow) {
+  TextMenu menu(false, MAIN_HEADERS, ITEMS, 0);
+  menu.SetMaxDisplayItems(1);
+  ASSERT_FALSE(menu.wrappable());
   ASSERT_EQ(5u, menu.ItemsCount());
 
   std::string message;
@@ -133,15 +90,15 @@ TEST_F(ScreenUITest, StartWearMenuItemsOverflow) {
   ASSERT_EQ(1u, menu.MenuEnd());
 }
 
-TEST_F(ScreenUITest, PhoneMenuSelectSmoke) {
+TEST_F(ScreenUITest, WrappableMenuSelectSmoke) {
   int sel = 0;
-  TextMenu menu(false, 10, 20, HEADERS, ITEMS, sel, 20, draw_funcs_);
+  TextMenu menu(true, MAIN_HEADERS, ITEMS, sel);
   // Mimic down button 10 times (2 * items size)
   for (int i = 0; i < 10; i++) {
     sel = menu.Select(++sel);
     ASSERT_EQ(sel, menu.selection());
 
-    // Wraps the selection for unscrollable menu when it reaches the boundary.
+    // Wraps the selection for wrappable main menu when it reaches the boundary.
     int expected = (i + 1) % 5;
     ASSERT_EQ(expected, menu.selection());
 
@@ -162,15 +119,15 @@ TEST_F(ScreenUITest, PhoneMenuSelectSmoke) {
   }
 }
 
-TEST_F(ScreenUITest, WearMenuSelectSmoke) {
+TEST_F(ScreenUITest, NonWrappableMenuSelectSmoke) {
   int sel = 0;
-  TextMenu menu(true, 10, 20, HEADERS, ITEMS, sel, 20, draw_funcs_);
+  TextMenu menu(false, MAIN_HEADERS, ITEMS, sel);
   // Mimic pressing down button 10 times (2 * items size)
   for (int i = 0; i < 10; i++) {
     sel = menu.Select(++sel);
     ASSERT_EQ(sel, menu.selection());
 
-    // Stops the selection at the boundary if the menu is scrollable.
+    // Stops the selection at the boundary if the menu is not wrappable.
     int expected = std::min(i + 1, 4);
     ASSERT_EQ(expected, menu.selection());
 
@@ -191,9 +148,10 @@ TEST_F(ScreenUITest, WearMenuSelectSmoke) {
   }
 }
 
-TEST_F(ScreenUITest, WearMenuSelectItemsOverflow) {
+TEST_F(ScreenUITest, MenuSelectItemsOverflow) {
   int sel = 1;
-  TextMenu menu(true, 3, 20, HEADERS, ITEMS, sel, 20, draw_funcs_);
+  TextMenu menu(false, MAIN_HEADERS, ITEMS, sel);
+  menu.SetMaxDisplayItems(3);
   ASSERT_EQ(5u, menu.ItemsCount());
 
   // Scroll the menu to the end, and check the start & end of menu.
@@ -254,7 +212,7 @@ static const std::map<KeyCode, int> kKeyMapping{
 
 class TestableScreenRecoveryUI : public ScreenRecoveryUI {
  public:
-  int WaitKey() override;
+  InputEvent WaitInputEvent() override;
 
   void SetKeyBuffer(const std::vector<KeyCode>& buffer);
 
@@ -280,13 +238,17 @@ int TestableScreenRecoveryUI::KeyHandler(int key, bool) const {
   return Device::kNoAction;
 }
 
-int TestableScreenRecoveryUI::WaitKey() {
+RecoveryUI::InputEvent TestableScreenRecoveryUI::WaitInputEvent() {
   if (IsKeyInterrupted()) {
-    return static_cast<int>(RecoveryUI::KeyError::INTERRUPTED);
+    return InputEvent(EventType::EXTRA, KeyError::INTERRUPTED);
   }
 
   CHECK_LT(key_buffer_index_, key_buffer_.size());
-  return static_cast<int>(key_buffer_[key_buffer_index_++]);
+  KeyCode code = key_buffer_[key_buffer_index_++];
+  if (code == KeyCode::TIMEOUT) {
+    return InputEvent(EventType::EXTRA, KeyError::TIMED_OUT);
+  }
+  return InputEvent(static_cast<int>(code));
 }
 
 class DISABLED_ScreenRecoveryUITest : public ::testing::Test {
