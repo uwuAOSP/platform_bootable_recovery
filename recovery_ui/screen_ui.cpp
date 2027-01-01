@@ -243,6 +243,8 @@ namespace {
 
 // Reusable AOSP Predictive Back + spring-physics BackPanel overlay controller for subpages.
 struct EdgeBackSession {
+  enum class Result { kCanceled, kCommitted, kParentShown };
+
   std::unique_ptr<GRSurface> base_frame;
   recovery_ui::ui::BackPanelState state{};
   recovery_ui::ui::BackPanelAnimator animator{};
@@ -281,25 +283,27 @@ struct EdgeBackSession {
       base_frame = gr_capture_frame();
     }
     if (!base_frame) return;
-    recovery_ui::ui::BackPanel::CompositePredictiveBack(
-        underlying, base_frame.get(), state, recovery_ui::ui::DefaultTheme(), &animator);
-    gr_flip();
+    DrawFrameLocked(underlying);
   }
 
-  // Returns true if the gesture committed a Back navigation.
-  bool OnEnd(int triggered_flag, const GRSurface* underlying, std::mutex& mtx) {
-    const bool committed = (triggered_flag != 0) && state.active;
+  bool WillCommit(int triggered_flag) const {
+    return triggered_flag != 0 && state.active;
+  }
+
+  Result OnEnd(int triggered_flag, const GRSurface* underlying, std::mutex& mtx) {
+    const bool committed = WillCommit(triggered_flag);
+    const bool parent_shown = committed && base_frame && underlying;
     const float scale = recovery_ui::ui::Canvas::ComputeScale(gr_fb_width(), gr_fb_height());
     if (base_frame && state.active) {
       if (committed) {
         for (int f = 1; f <= 10; ++f) {
           state.committed_t = static_cast<float>(f) / 10.0f;
           animator.Step(state, scale, 0.016f);
-          std::lock_guard<std::mutex> lg(mtx);
-          recovery_ui::ui::BackPanel::CompositePredictiveBack(
-              underlying, base_frame.get(), state, recovery_ui::ui::DefaultTheme(), &animator);
-          gr_flip();
-          usleep(12000);
+          {
+            std::lock_guard<std::mutex> lg(mtx);
+            DrawFrameLocked(underlying);
+          }
+          if (f < 10) usleep(12000);
         }
       } else {
         const float start_pull = state.pull_px;
@@ -309,10 +313,10 @@ struct EdgeBackSession {
           state.pull_px = start_pull * (1.0f - ease);
           state.triggered = false;
           animator.Step(state, scale, 0.016f);
-          std::lock_guard<std::mutex> lg(mtx);
-          recovery_ui::ui::BackPanel::CompositePredictiveBack(
-              underlying, base_frame.get(), state, recovery_ui::ui::DefaultTheme(), &animator);
-          gr_flip();
+          {
+            std::lock_guard<std::mutex> lg(mtx);
+            DrawFrameLocked(underlying);
+          }
           usleep(12000);
         }
         std::lock_guard<std::mutex> lg(mtx);
@@ -323,7 +327,23 @@ struct EdgeBackSession {
     base_frame.reset();
     state = {};
     animator.Reset();
-    return committed;
+    if (parent_shown) return Result::kParentShown;
+    return committed ? Result::kCommitted : Result::kCanceled;
+  }
+
+ private:
+  void DrawFrameLocked(const GRSurface* underlying) const {
+    const auto& theme = recovery_ui::ui::DefaultTheme();
+    if (underlying) {
+      recovery_ui::ui::BackPanel::CompositePredictiveBack(underlying, base_frame.get(), state,
+                                                         theme, &animator);
+    } else {
+      // A keyboard dismissal or a missing parent frame still gets the edge indicator.
+      gr_blit(base_frame.get(), 0, 0, gr_fb_width(), gr_fb_height(), 0, 0);
+      recovery_ui::ui::Canvas canvas(gr_fb_width(), gr_fb_height());
+      recovery_ui::ui::BackPanel::Draw(canvas, theme, state, &animator);
+    }
+    gr_flip();
   }
 };
 
@@ -452,9 +472,11 @@ void ScreenRecoveryUI::RunTerminal() {
   recovery_ui::ui::VirtualKeyboard keyboard;
   recovery_ui::ui::TerminalLayout layout{};
   int scroll_offset = 0;
+  bool terminal_exiting = false;
 
   auto redraw_terminal = [&]() {
     std::lock_guard<std::mutex> lg(updateMutex);
+    if (terminal_exiting) return;
     recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
     recovery_ui::ui::TerminalPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
                                         margin_height_, buffer, keyboard, scroll_offset, &layout);
@@ -499,6 +521,7 @@ void ScreenRecoveryUI::RunTerminal() {
 
   FlushKeys();
   EdgeBackSession edge_back;
+  bool parent_shown = false;
   while (true) {
     const InputEvent evt = WaitInputEvent();
     if (evt.type() == EventType::EXTRA && evt.key() == static_cast<int>(KeyError::INTERRUPTED)) {
@@ -518,7 +541,15 @@ void ScreenRecoveryUI::RunTerminal() {
       }
       continue;
     } else if (evt.type() == EventType::EDGE_BACK_END) {
-      if (edge_back.OnEnd(evt.pos().x(), underlying_page_frame_.get(), updateMutex)) {
+      if (edge_back.WillCommit(evt.pos().x())) {
+        // The PTY's last output and shutdown callback must not repaint over the parent.
+        std::lock_guard<std::mutex> lg(updateMutex);
+        terminal_exiting = true;
+      }
+      const auto result =
+          edge_back.OnEnd(evt.pos().x(), underlying_page_frame_.get(), updateMutex);
+      if (result != EdgeBackSession::Result::kCanceled) {
+        parent_shown = result == EdgeBackSession::Result::kParentShown;
         break;
       }
       continue;
@@ -601,11 +632,15 @@ void ScreenRecoveryUI::RunTerminal() {
   pty.Stop();
   {
     std::lock_guard<std::mutex> lg(updateMutex);
-    recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
-    recovery_ui::ui::TerminalPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
-                                        margin_height_, buffer, keyboard, scroll_offset, &layout);
-    last_page_frame_ = gr_capture_frame();
-    next_transition_pop_ = true;
+    if (parent_shown) {
+      last_page_frame_.reset();
+    } else {
+      recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+      recovery_ui::ui::TerminalPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                          margin_height_, buffer, keyboard, scroll_offset, &layout);
+      last_page_frame_ = gr_capture_frame();
+    }
+    next_transition_pop_ = !parent_shown;
   }
 }
 
@@ -1212,6 +1247,7 @@ void ScreenRecoveryUI::ShowLogLines(const std::string& title, std::vector<std::s
   FlushKeys();
 
   EdgeBackSession edge_back;
+  bool parent_shown = false;
   while (true) {
     const InputEvent evt = WaitInputEvent();
     if (evt.type() == EventType::EXTRA && evt.key() == static_cast<int>(KeyError::INTERRUPTED)) {
@@ -1221,7 +1257,8 @@ void ScreenRecoveryUI::ShowLogLines(const std::string& title, std::vector<std::s
       if (!state.keyboard_open ||
           evt.pos().y() < layout.content_bounds.y + layout.content_bounds.h) {
         edge_back.OnDrag(
-            evt.pos().x(), evt.pos().y(), underlying_page_frame_.get(),
+            evt.pos().x(), evt.pos().y(),
+            state.keyboard_open ? nullptr : underlying_page_frame_.get(),
             [&]() {
               recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
               recovery_ui::ui::LogViewerPage::Draw(canvas, recovery_ui::ui::DefaultTheme(),
@@ -1232,12 +1269,15 @@ void ScreenRecoveryUI::ShowLogLines(const std::string& title, std::vector<std::s
       }
       continue;
     } else if (evt.type() == EventType::EDGE_BACK_END) {
-      if (edge_back.OnEnd(evt.pos().x(), underlying_page_frame_.get(), updateMutex)) {
+      const auto result = edge_back.OnEnd(
+          evt.pos().x(), state.keyboard_open ? nullptr : underlying_page_frame_.get(), updateMutex);
+      if (result != EdgeBackSession::Result::kCanceled) {
         if (state.keyboard_open) {
           state.keyboard_open = false;
           redraw_viewer();
           continue;
         }
+        parent_shown = result == EdgeBackSession::Result::kParentShown;
         break;
       }
       continue;
@@ -1431,11 +1471,15 @@ void ScreenRecoveryUI::ShowLogLines(const std::string& title, std::vector<std::s
 
   {
     std::lock_guard<std::mutex> lg(updateMutex);
-    recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
-    recovery_ui::ui::LogViewerPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
-                                         margin_height_, state, keyboard, &layout);
-    last_page_frame_ = gr_capture_frame();
-    next_transition_pop_ = true;
+    if (parent_shown) {
+      last_page_frame_.reset();
+    } else {
+      recovery_ui::ui::Canvas canvas(ScreenWidth(), ScreenHeight());
+      recovery_ui::ui::LogViewerPage::Draw(canvas, recovery_ui::ui::DefaultTheme(), margin_width_,
+                                           margin_height_, state, keyboard, &layout);
+      last_page_frame_ = gr_capture_frame();
+    }
+    next_transition_pop_ = !parent_shown;
   }
 }
 
@@ -1481,6 +1525,7 @@ void ScreenRecoveryUI::ShowDeviceInfo() {
   FlushKeys();
 
   EdgeBackSession edge_back;
+  bool parent_shown = false;
   while (true) {
     const InputEvent evt = WaitInputEvent();
     if (evt.type() == EventType::EXTRA && evt.key() == static_cast<int>(KeyError::INTERRUPTED)) {
@@ -1491,7 +1536,10 @@ void ScreenRecoveryUI::ShowDeviceInfo() {
                        draw_device_info_locked, updateMutex);
       continue;
     } else if (evt.type() == EventType::EDGE_BACK_END) {
-      if (edge_back.OnEnd(evt.pos().x(), underlying_page_frame_.get(), updateMutex)) {
+      const auto result =
+          edge_back.OnEnd(evt.pos().x(), underlying_page_frame_.get(), updateMutex);
+      if (result != EdgeBackSession::Result::kCanceled) {
+        parent_shown = result == EdgeBackSession::Result::kParentShown;
         break;
       }
       continue;
@@ -1600,10 +1648,14 @@ void ScreenRecoveryUI::ShowDeviceInfo() {
           {
             std::lock_guard<std::mutex> lg(updateMutex);
             draw_device_info_locked();
-            auto to_frame = gr_capture_frame();
-            if (last_page_frame_ && to_frame) {
-              recovery_ui::ui::PageTransition::Play(last_page_frame_.get(), to_frame.get(),
-                                                    recovery_ui::ui::TransitionType::kPop);
+            if (last_page_frame_) {
+              auto to_frame = gr_capture_frame();
+              if (to_frame) {
+                recovery_ui::ui::PageTransition::Play(last_page_frame_.get(), to_frame.get(),
+                                                      recovery_ui::ui::TransitionType::kPop);
+              } else {
+                gr_flip();
+              }
             } else {
               gr_flip();
             }
@@ -1619,9 +1671,13 @@ void ScreenRecoveryUI::ShowDeviceInfo() {
 
   {
     std::lock_guard<std::mutex> lg(updateMutex);
-    draw_device_info_locked();
-    last_page_frame_ = gr_capture_frame();
-    next_transition_pop_ = true;
+    if (parent_shown) {
+      last_page_frame_.reset();
+    } else {
+      draw_device_info_locked();
+      last_page_frame_ = gr_capture_frame();
+    }
+    next_transition_pop_ = !parent_shown;
   }
 }
 
@@ -1846,17 +1902,18 @@ size_t ScreenRecoveryUI::ShowMenu(std::unique_ptr<Menu>&& menu, bool menu_only,
         underlying_page_frame_ = std::move(last_page_frame_);
       } else {
         last_page_frame_.reset();
-        if (is_main) underlying_page_frame_.reset();
       }
       next_transition_pop_ = false;
     } else {
       update_screen_locked();
     }
+    if (is_main) underlying_page_frame_.reset();
   }
 
   int selected = menu_->selection();
   int chosen_item = -1;
   EdgeBackSession edge_back;
+  bool parent_shown = false;
   while (chosen_item < 0) {
     InputEvent evt = WaitInputEvent();
     if (evt.type() == EventType::EDGE_BACK) {
@@ -1866,10 +1923,14 @@ size_t ScreenRecoveryUI::ShowMenu(std::unique_ptr<Menu>&& menu, bool menu_only,
       }
       continue;
     } else if (evt.type() == EventType::EDGE_BACK_END) {
-      if (menu_ && !menu_->IsMain() && !fastbootd_logo_enabled_ &&
-          edge_back.OnEnd(evt.pos().x(), underlying_page_frame_.get(), updateMutex)) {
-        chosen_item = Device::kGoBack;
-        break;
+      if (menu_ && !menu_->IsMain() && !fastbootd_logo_enabled_) {
+        const auto result =
+            edge_back.OnEnd(evt.pos().x(), underlying_page_frame_.get(), updateMutex);
+        if (result != EdgeBackSession::Result::kCanceled) {
+          parent_shown = result == EdgeBackSession::Result::kParentShown;
+          chosen_item = Device::kGoBack;
+          break;
+        }
       }
       continue;
     }
@@ -2003,7 +2064,11 @@ size_t ScreenRecoveryUI::ShowMenu(std::unique_ptr<Menu>&& menu, bool menu_only,
 
   {
     std::lock_guard<std::mutex> lg(updateMutex);
-    if (show_text) {
+    if (parent_shown) {
+      // The parent is already on screen. Capturing this menu would trigger another pop.
+      last_page_frame_.reset();
+      next_transition_pop_ = false;
+    } else if (show_text) {
       draw_screen_locked();
       last_page_frame_ = gr_capture_frame();
       next_transition_pop_ =
